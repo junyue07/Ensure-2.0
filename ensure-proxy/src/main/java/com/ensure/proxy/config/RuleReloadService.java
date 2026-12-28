@@ -2,15 +2,18 @@ package com.ensure.proxy.config;
 
 import com.ensure.engine.RuleRepository;
 import com.ensure.engine.SecurityFilterChain;
+import com.ensure.engine.masking.MaskingPolicySnapshot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class RuleReloadService implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(RuleReloadService.class);
@@ -18,71 +21,116 @@ public final class RuleReloadService implements AutoCloseable {
     public record Status(long version, int enabledCount, Instant lastSuccess, Instant lastFailure,
                          long successes, long failures) {}
 
-    private final RuleFileConfig config;
-    private final RuleRepository repository;
     private final SecurityFilterChain chain;
     private final ScheduledExecutorService scheduler;
-    private volatile Status status;
-    private byte[] observed;
+    private final WatchedFile rules;
+    private final WatchedFile masking;
+    private final AtomicReference<MaskingPolicySnapshot> currentMask = new AtomicReference<>();
 
-    /** 首次读取和编译必须成功，之后才构造过滤链并启动单线程轮询。 */
     public RuleReloadService(RuleFileConfig config) throws IOException {
-        this.config = config;
+        this(config, null, ResponsePolicy.OFF);
+    }
+
+    /** 两个文件独立校验和发布，共用原有的单线程轮询。启动前必须同时通过校验。 */
+    public RuleReloadService(RuleFileConfig config, Path maskingPath, ResponsePolicy response) throws IOException {
+        final RuleRepository repository;
         try {
-            observed = JsonRuleLoader.read(config.path());
-            var policy = JsonRuleLoader.parse(observed);
+            byte[] initial = JsonRuleLoader.read(config.path());
+            var policy = JsonRuleLoader.parse(initial);
             repository = new RuleRepository(policy.version(), policy.rules(), policy.rateLimit(), policy.ban());
+            rules = new WatchedFile("rules", config.path(), initial, policy.version(), repository.current().enabledCount(),
+                    candidate -> {
+                        var update = JsonRuleLoader.parse(candidate);
+                        repository.replace(update.version(), update.rules(), update.rateLimit(), update.ban());
+                        return new Loaded(update.version(), repository.current().enabledCount());
+                    });
         } catch (IOException | RuntimeException invalid) {
-            // 不把 Jackson 异常中的规则片段直接展示到启动日志。
-            throw new IOException("规则文件读取或校验失败，请检查 rules.path、UTF-8、256 KiB 上限及规则字段（"
-                    + invalid.getClass().getSimpleName() + "）", invalid);
+            throw new IOException("规则文件读取或校验失败，请检查 rules.path、UTF-8、256 KiB 上限及规则字段", invalid);
         }
         chain = SecurityFilterChain.standard(repository);
-        loaded();
+        if (maskingPath != null) {
+            try {
+                byte[] initial = JsonRuleLoader.read(maskingPath);
+                var loaded = publishMask(initial, response);
+                masking = new WatchedFile("masking", maskingPath, initial, loaded.version(), loaded.count(),
+                        bytes -> publishMask(bytes, response));
+            } catch (IOException | RuntimeException invalid) {
+                throw new IOException("脱敏配置无效，请检查 masking.path、路由映射和策略字段", invalid);
+            }
+        } else {
+            masking = null;
+        }
         if (config.reloadEnabled()) {
             scheduler = Executors.newSingleThreadScheduledExecutor(
                     Thread.ofPlatform().name("ensure-rule-reload").daemon(true).factory());
-            scheduler.scheduleWithFixedDelay(this::checkForChanges, config.reloadIntervalMs(),
-                    config.reloadIntervalMs(), TimeUnit.MILLISECONDS);
+            scheduler.scheduleWithFixedDelay(() -> {
+                rules.checkForChanges();
+                if (masking != null) masking.checkForChanges();
+            }, config.reloadIntervalMs(), config.reloadIntervalMs(), TimeUnit.MILLISECONDS);
         } else {
             scheduler = null;
         }
     }
 
-    public SecurityFilterChain chain() {
-        return chain;
+    private Loaded publishMask(byte[] candidate, ResponsePolicy response) throws IOException {
+        var next = JsonRuleLoader.parseMasking(candidate, response);
+        var old = currentMask.get();
+        if (old != null && next.version() <= old.version()) throw new IllegalArgumentException("脱敏版本必须递增");
+        int enabled = next.enabled() ? (int) next.policies().stream().filter(p -> p.enabled()).count() : 0;
+        currentMask.set(next);
+        return new Loaded(next.version(), enabled);
     }
 
-    public Status status() {
-        return status;
+    public SecurityFilterChain chain() { return chain; }
+    public Status status() { return rules.status; }
+    public Status maskingStatus() { return masking == null ? null : masking.status; }
+    public MaskingPolicySnapshot maskingSnapshot() { return currentMask.get(); }
+
+    private record Loaded(long version, int count) {}
+    @FunctionalInterface
+    private interface Loader {
+        Loaded publish(byte[] bytes) throws IOException;
     }
 
-    private void loaded() {
-        var snapshot = repository.current();
-        status = new Status(snapshot.version(), snapshot.enabledCount(), Instant.now(),
-                status == null ? null : status.lastFailure(), status == null ? 1 : status.successes() + 1,
-                status == null ? 0 : status.failures());
-        LOG.info("规则加载成功 version={} enabledCount={}", status.version(), status.enabledCount());
-    }
+    private static final class WatchedFile {
+        private final String name;
+        private final Path path;
+        private final Loader loader;
+        private volatile Status status;
+        private byte[] observed;
 
-    /** 按路径重新打开文件，逐字节比较有界内容，兼容时间戳相同和原子替换。 */
-    private void checkForChanges() {
-        try {
-            byte[] candidate = JsonRuleLoader.read(config.path());
-            if (Arrays.equals(observed, candidate)) return;
-            observed = candidate;
-            var policy = JsonRuleLoader.parse(candidate);
-            repository.replace(policy.version(), policy.rules(), policy.rateLimit(), policy.ban());
-            loaded();
-        } catch (IOException | RuntimeException failed) {
+        WatchedFile(String name, Path path, byte[] initial, long version, int count, Loader loader) {
+            this.name = name;
+            this.path = path;
+            this.loader = loader;
+            observed = initial;
+            status = new Status(version, count, Instant.now(), null, 1, 0);
+            logSuccess();
+        }
+
+        private void logSuccess() {
+            LOG.info("配置加载成功 name={} version={} enabledCount={}", name, status.version(), status.enabledCount());
+        }
+
+        /** 比较字节而非时间戳。单个文件失效不影响另一份配置，也不打印配置片段。 */
+        void checkForChanges() {
             var old = status;
-            status = new Status(old.version(), old.enabledCount(), old.lastSuccess(),
-                    Instant.now(), old.successes(), old.failures() + 1);
-            LOG.warn("规则更新失败，保留版本 {}，错误类型 {}", old.version(), failed.getClass().getSimpleName());
+            try {
+                byte[] candidate = JsonRuleLoader.read(path);
+                if (Arrays.equals(observed, candidate)) return;
+                observed = candidate;
+                var next = loader.publish(candidate);
+                status = new Status(next.version(), next.count(), Instant.now(), old.lastFailure(),
+                        old.successes() + 1, old.failures());
+                logSuccess();
+            } catch (IOException | RuntimeException failed) {
+                status = new Status(old.version(), old.enabledCount(), old.lastSuccess(), Instant.now(),
+                        old.successes(), old.failures() + 1);
+                LOG.warn("配置更新失败 name={} 保留版本 {} 错误类型 {}", name, old.version(), failed.getClass().getSimpleName());
+            }
         }
     }
 
-    /** 关闭后不再轮询，等待在途读取退出。 */
     @Override
     public void close() {
         if (scheduler == null) return;

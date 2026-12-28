@@ -2,6 +2,7 @@ package com.ensure.proxy.filter;
 
 import com.ensure.engine.FieldProcessor;
 import com.ensure.engine.SecurityRequestContext;
+import com.ensure.engine.masking.PolicyBasedFieldProcessor;
 import com.ensure.proxy.config.ProxyConfig;
 import com.ensure.proxy.config.ResponsePolicy;
 import com.ensure.proxy.context.ProxyExchange;
@@ -46,7 +47,8 @@ public final class JsonResponseFilter implements ResponseFilter {
     @Override
     public Mono<ProxyResponse> filter(ProxyExchange exchange, ProxyResponse reply) {
         if (!policy.enabled() || reply.localError()) return Mono.just(reply);
-        var pointers = routes.get(SecurityRequestContext.decodedPath(exchange.rawUri));
+        String route = SecurityRequestContext.decodedPath(exchange.rawUri);
+        var pointers = routes.get(route);
         if (pointers == null) return Mono.just(reply);
         int status = reply.status();
         if (HttpMessage.bodyless(exchange.method, status)) {
@@ -63,7 +65,7 @@ public final class JsonResponseFilter implements ResponseFilter {
                     if (reply.body().length > limit) throw new ProxyFailure(RESPONSE_SIZE);
                     return JsonFieldBatch.parse(mapper, policy, exchange.requestId, pointers, reply.body());
                 }).subscribeOn(workers)
-                .flatMap(batch -> Mono.fromFuture(processor.process(exchange.requestId, batch.items()))
+                .flatMap(batch -> Mono.fromFuture(processor.process(exchange.requestId, route, batch.items()))
                         .switchIfEmpty(Mono.error(() -> new ProxyFailure(RESPONSE_PROCESSING)))
                         .publishOn(workers)
                         .map(results -> {
@@ -73,6 +75,7 @@ public final class JsonResponseFilter implements ResponseFilter {
                                 throw new ProxyFailure(RESPONSE_PROCESSING);
                             }
                         }))
+                .onErrorMap(PolicyBasedFieldProcessor.RecordDenied.class, error -> new ProxyFailure(BLOCKED))
                 .onErrorMap(error -> !(error instanceof ProxyFailure), error -> new ProxyFailure(RESPONSE_PROCESSING))
                 .timeout(Duration.ofMillis(policy.timeoutMs()), Mono.error(() -> new ProxyFailure(TIMEOUT)));
     }

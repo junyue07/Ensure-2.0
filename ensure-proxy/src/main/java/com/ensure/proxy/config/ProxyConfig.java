@@ -12,7 +12,7 @@ import java.util.Properties;
 
 public record ProxyConfig(String host, int port, String upstreamHost, int upstreamPort,
                           int connectTimeoutMs, int responseTimeoutMs, int maxRequestSize, int maxResponseSize,
-                          RuleFileConfig rules, int auditQueueCapacity, ResponsePolicy responsePolicy) {
+                          RuleFileConfig rules, int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath) {
     private static final int DEFAULT_AUDIT_CAPACITY = 1024;
     public ProxyConfig(String host, int port, String upstreamHost, int upstreamPort, int connectTimeoutMs,
                        int responseTimeoutMs, int maxRequestSize, int maxResponseSize) {
@@ -27,8 +27,19 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
                 maxResponseSize, rules, auditQueueCapacity, ResponsePolicy.OFF);
     }
 
+    public ProxyConfig(String host, int port, String upstreamHost, int upstreamPort, int connectTimeoutMs,
+                       int responseTimeoutMs, int maxRequestSize, int maxResponseSize, RuleFileConfig rules,
+                       int auditQueueCapacity, ResponsePolicy responsePolicy) {
+        this(host, port, upstreamHost, upstreamPort, connectTimeoutMs, responseTimeoutMs, maxRequestSize,
+                maxResponseSize, rules, auditQueueCapacity, responsePolicy, null);
+    }
+
     public ProxyConfig {
         java.util.Objects.requireNonNull(responsePolicy, "缺少响应配置");
+        if (maskingPath != null) {
+            if (!responsePolicy.enabled()) throw new IllegalArgumentException("masking.path 需要开启 response.enabled");
+            maskingPath = maskingPath.toAbsolutePath().normalize();
+        }
         range("audit.queue-capacity", auditQueueCapacity, 1, 65536);
         java.util.Objects.requireNonNull(rules, "缺少规则配置");
         validateHost(host, "proxy.host");
@@ -72,7 +83,7 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
                 number(props, "proxy.response-timeout-ms"), number(props, "proxy.max-request-size"),
                 number(props, "proxy.max-response-size"), rules,
                 props.containsKey("audit.queue-capacity") ? number(props, "audit.queue-capacity") : DEFAULT_AUDIT_CAPACITY,
-                ResponsePolicy.load(props));
+                ResponsePolicy.load(props), props.containsKey("masking.path") ? Path.of(required(props, "masking.path")) : null);
     }
 
     private static String required(Properties props, String key) {

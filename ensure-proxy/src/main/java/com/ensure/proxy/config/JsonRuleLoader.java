@@ -1,6 +1,7 @@
 package com.ensure.proxy.config;
 
 import com.ensure.contracts.SecurityRule;
+import com.ensure.engine.masking.MaskingPolicySnapshot;
 import com.ensure.engine.ratelimit.BanPolicy;
 import com.ensure.engine.ratelimit.RateLimitPolicy;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -17,6 +18,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 
 import static com.fasterxml.jackson.databind.DeserializationFeature.*;
 
@@ -48,6 +52,22 @@ final class JsonRuleLoader {
             if (bytes.length > MAX_FILE_BYTES) throw new IOException("规则文件超过 256 KiB");
             return bytes;
         }
+    }
+
+    /** 脱敏策略和 WAF 共用严格的 UTF-8 JSON 解析器，但使用各自的版本和业务校验。 */
+    static MaskingPolicySnapshot parseMasking(byte[] bytes, ResponsePolicy response) throws IOException {
+        String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        var policy = MAPPER.readValue(json, MaskingPolicySnapshot.class);
+        if (policy == null || !response.routes().keySet().containsAll(policy.fields().keySet())
+                || !response.routes().keySet().containsAll(policy.textPaths().keySet())) {
+            throw new IOException("未知脱敏路由");
+        }
+        for (var entry : response.routes().entrySet()) {
+            var paths = new HashSet<>(policy.fields().getOrDefault(entry.getKey(), Map.of()).keySet());
+            paths.addAll(policy.textPaths().getOrDefault(entry.getKey(), List.of()));
+            if (!paths.equals(Set.copyOf(entry.getValue()))) throw new IOException("脱敏字段与保护路径不一致");
+        }
+        return policy;
     }
 
     static Policy parse(byte[] bytes) throws IOException {

@@ -53,7 +53,7 @@ class RuleReloadServiceTest {
 
     private void replace(String content) throws IOException {
         Path next = Files.writeString(directory.resolve("next.json"), content);
-        Files.move(next, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        TestConfigFiles.replace(next, path);
     }
 
     private RuleReloadService open(boolean enabled) throws IOException {
@@ -280,7 +280,7 @@ class RuleReloadServiceTest {
             Path tmp = Files.writeString(directory.resolve("tmp"), json(2, RULE.replace("BLOCK", "ALERT")));
             Files.setLastModifiedTime(tmp, stamp);
             assertEquals(Files.size(path), Files.size(tmp));
-            Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            TestConfigFiles.replace(tmp, path);
             await(() -> service.status().version() == 2);
             assertSame(chain, service.chain());
             assertEquals(ALERT, chain.evaluate(request("/sample", "")).action());

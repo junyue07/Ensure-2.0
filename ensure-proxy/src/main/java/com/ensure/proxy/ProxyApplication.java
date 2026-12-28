@@ -1,6 +1,9 @@
 package com.ensure.proxy;
 
 import com.ensure.engine.FieldProcessor;
+import com.ensure.engine.masking.AuthorizationContextProvider;
+import com.ensure.engine.masking.PolicyBasedFieldProcessor;
+import com.ensure.engine.masking.RuleSensitiveDetector;
 import com.ensure.proxy.audit.AsyncAuditPublisher;
 import com.ensure.proxy.filter.JsonResponseFilter;
 import com.ensure.proxy.filter.ResponseFilter;
@@ -27,16 +30,31 @@ public final class ProxyApplication implements AutoCloseable {
     private boolean closed;
 
     public ProxyApplication(ProxyConfig config) throws IOException {
-        this(config, FieldProcessor.hideAll());
+        this(config, FieldProcessor.hideAll(), AuthorizationContextProvider.DENY);
     }
 
     public ProxyApplication(ProxyConfig config, FieldProcessor processor) throws IOException {
-        rules = new RuleReloadService(config.rules());
+        this(config, processor, AuthorizationContextProvider.DENY);
+    }
+
+    /** 只接受服务端注入的授权方。正式入口不会从 HTTP 头构造业务身份。 */
+    public static ProxyApplication withAuthorization(ProxyConfig config, AuthorizationContextProvider provider)
+            throws IOException {
+        if (config.maskingPath() == null) throw new IllegalArgumentException("必须配置 masking.path");
+        return new ProxyApplication(config, FieldProcessor.hideAll(), provider);
+    }
+
+    private ProxyApplication(ProxyConfig config, FieldProcessor processor, AuthorizationContextProvider provider)
+            throws IOException {
+        rules = new RuleReloadService(config.rules(), config.maskingPath(), config.responsePolicy());
         audit = new AsyncAuditPublisher(config.auditQueueCapacity(), event -> LOG.info("securityEvent={}", event));
         workers = Schedulers.newBoundedElastic(4, 32, "waf");
         try {
             adapter = new WafRequestFilterAdapter(rules.chain(), audit, workers);
             workers.schedulePeriodically(adapter::cleanup, 1, 1, TimeUnit.SECONDS);
+            if (config.maskingPath() != null) {
+                processor = new PolicyBasedFieldProcessor(rules::maskingSnapshot, provider, new RuleSensitiveDetector(), audit);
+            }
             List<ResponseFilter> responses = config.responsePolicy().enabled()
                     ? List.of(new JsonResponseFilter(config, processor, workers)) : List.of();
             server = new ReverseProxyServer(config, List.of(adapter), responses);
@@ -63,6 +81,7 @@ public final class ProxyApplication implements AutoCloseable {
     public int port() { return server.port(); }
     public WafRequestFilterAdapter.Stats stats() { return adapter.stats(); }
     public AsyncAuditPublisher.Stats auditStats() { return audit.stats(); }
+    public RuleReloadService.Status maskingStatus() { return rules.maskingStatus(); }
     public boolean unban(String clientIp) { return adapter.unban(clientIp); }
 
     /** 先排空在途请求，再关闭检测和审计，避免丢失最后一批事件。 */
