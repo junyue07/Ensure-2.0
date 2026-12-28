@@ -1,0 +1,57 @@
+# IDE 和编译产物
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+target/
+/ensure-engine.zip
+*.class
+*.hprof
+hs_err_pid*
+# 日志与本地环境
+logs/
+*.log
+*.log.*
+.env
+.env.*
+!.env.example
+application-local.*
+application-*.local.*
+local.properties
+settings-local.xml
+*.local.properties
+*-local.properties
+*.local.json
+*-local.json
+*.local.yml
+*.local.yaml
+config/local/
+# 密钥
+secrets/
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.ppk
+id_rsa
+id_ed25519
+# 本地数据与权重
+data/private/
+weights/
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+pytorch_model*.bin
+*.gguf
+*.h5
+__pycache__/
+.venv/
+Thumbs.db
+.DS_Store

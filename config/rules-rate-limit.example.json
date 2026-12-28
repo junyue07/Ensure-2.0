@@ -1,0 +1,62 @@
+{
+  "version": 2,
+  "rateLimit": {
+    "enabled": true,
+    "windowSeconds": 30,
+    "maxRequests": 2,
+    "scope": "IP_ROUTE",
+    "maxTrackedKeys": 10000,
+    "routes": {
+      "/sample": "sample",
+      "/second": "second"
+    }
+  },
+  "ban": {
+    "enabled": true,
+    "baseBanSeconds": 60,
+    "maxBanSeconds": 3600,
+    "historyTtlSeconds": 86400,
+    "maxTrackedIps": 10000
+  },
+  "rules": [
+    {
+      "ruleId": "demo-path",
+      "ruleName": "路径标记",
+      "ruleType": "URL",
+      "enabled": true,
+      "priority": 10,
+      "pattern": "^/__ensure_demo_block__$",
+      "action": "BLOCK",
+      "riskLevel": "HIGH",
+      "description": "合成路径",
+      "queryTarget": "BOTH",
+      "allowedIps": []
+    },
+    {
+      "ruleId": "demo-query",
+      "ruleName": "参数标记",
+      "ruleType": "QUERY_PARAMETER",
+      "enabled": true,
+      "priority": 10,
+      "pattern": "ENSURE_DEMO_ALERT",
+      "action": "ALERT",
+      "riskLevel": "LOW",
+      "description": "合成参数",
+      "queryTarget": "BOTH",
+      "allowedIps": []
+    },
+    {
+      "ruleId": "demo-body",
+      "ruleName": "正文标记",
+      "ruleType": "REQUEST_BODY",
+      "enabled": true,
+      "priority": 10,
+      "pattern": "ENSURE_DEMO_BLOCK",
+      "action": "BLOCK",
+      "riskLevel": "HIGH",
+      "description": "合成正文",
+      "queryTarget": "BOTH",
+      "allowedIps": []
+    }
+  ]
+}

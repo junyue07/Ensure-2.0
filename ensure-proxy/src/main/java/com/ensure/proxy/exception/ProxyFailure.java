@@ -1,0 +1,56 @@
+package com.ensure.proxy.exception;
+
+import com.ensure.proxy.context.ProxyResponse;
+import io.netty.handler.codec.http.DefaultHttpHeaders;
+import io.netty.handler.timeout.ReadTimeoutException;
+
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeoutException;
+
+/** 只将预定义的错误文本返回客户端，禁止拼接底层异常或请求内容。 */
+public final class ProxyFailure extends RuntimeException {
+    public enum Error {
+        TARGET(400, "Invalid request target or upgrade"),
+        INVALID_INPUT(400, "Invalid request data"),
+        BLOCKED(403, "Access denied"),
+        BANNED(403, "Access denied"),
+        RATE_LIMITED(429, "Too many requests"),
+        METHOD(405, "Method not allowed"),
+        REQUEST_SIZE(413, "Request body too large"),
+        ENCODING(415, "Unsupported request encoding"),
+        INTERNAL(500, "Internal proxy error"),
+        UPSTREAM(502, "Bad gateway"),
+        RESPONSE_SIZE(502, "Upstream body too large"),
+        UPSTREAM_ENCODING(502, "Unsupported upstream encoding"),
+        TIMEOUT(504, "Gateway timeout");
+
+        final int status;
+        final String message;
+
+        Error(int status, String message) {
+            this.status = status;
+            this.message = message;
+        }
+    }
+
+    private final Error error;
+
+    public ProxyFailure(Error error) {
+        super(error.name());
+        this.error = error;
+    }
+
+    public static Throwable upstream(Throwable cause) {
+        if (cause instanceof ProxyFailure) return cause;
+        return new ProxyFailure(cause instanceof TimeoutException || cause instanceof ReadTimeoutException
+                ? Error.TIMEOUT : Error.UPSTREAM);
+    }
+
+    public static ProxyResponse response(Throwable cause, String id) {
+        Error e = cause instanceof ProxyFailure failure ? failure.error : Error.INTERNAL;
+        String json = "{\"code\":\"%s\",\"message\":\"%s\",\"requestId\":\"%s\"}"
+                .formatted(e.name(), e.message, id);
+        return new ProxyResponse(e.status, new DefaultHttpHeaders().set("Content-Type", "application/json; charset=utf-8"),
+                json.getBytes(StandardCharsets.UTF_8), true);
+    }
+}

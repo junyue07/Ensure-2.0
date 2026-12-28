@@ -1,1 +1,127 @@
-# Ensure-2.0
+# Ensure-WAF 2.0
+
+本科毕业设计《基于命名实体识别与上下文语义分析的教育科研敏感数据识别及动态脱敏系统设计与实现》。
+
+目标是面向教育科研场景的轻量级应用层安全防护网关。旧方案的代理、业务模型和外部服务耦合，难以单独验证一次响应如何被处理。新版从独立工程开始，先固定模块边界，再逐步加入代理、识别和脱敏。资源节省和模型效果有待实验验证。
+
+## 阶段 05
+
+已完成四模块工程、最小管理端、固定上游 HTTP 反向代理、纯 Java 请求检测、本地 JSON 策略热更新、单机限流、动态封禁和异步安全审计。代理独立运行，无需管理端或旧服务。尚无远程规则管理、动态脱敏或模型。
+
+| 模块 | 当前内容 | 后续职责 |
+| --- | --- | --- |
+| ensure-contracts | 规则、动作、风险等级、安全事件与发布接口 | 公共配置与更多跨模块契约 |
+| ensure-engine | 请求检测、有序过滤、规则快照、滑动窗口与封禁 | 识别接口和脱敏 |
+| ensure-proxy | HTTP 代理、安全适配器、异步过滤链与有界审计队列 | 推理适配和外部事件发布 |
+| ensure-admin | Spring Boot Web 应用与 JUnit 启停测试 | 用户、权限、规则、策略、审计和统计 |
+
+## 环境及构建
+
+使用完整 JDK 21、Maven 3.9.x、UTF-8。已验证 Maven 3.9.6、Spring Boot 3.5.16、JUnit Jupiter 5.12.2。Spring Boot 3.5.x 已结束开源维护，部署前需复核版本，见[技术决策](docs/decisions.md)。
+
+在根目录打开 PowerShell，先检查 Maven 的 Java version。若需切换，可在本终端执行以下两行，路径按本机安装位置调整。
+
+```powershell
+$env:JAVA_HOME = 'G:\JDK21'
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+```
+
+正常构建并查看实际依赖。
+
+```powershell
+java -version
+javac -version
+mvn -version
+mvn clean verify
+mvn dependency:tree
+```
+
+本机原有 HTTP 镜像曾连接超时。遇到同样问题时可用以下已验证的替代命令，按需调整本地缓存路径。-gs 为本次调用选择全局设置文件，不改动 Maven 安装目录。首次构建需要联网下载公开依赖。
+
+```powershell
+mvn clean verify -gs .mvn/central-settings.xml "-Dmaven.repo.local=G:\MAVEN_REPOSITORY" -B -ntp
+mvn dependency:tree -gs .mvn/central-settings.xml "-Dmaven.repo.local=G:\MAVEN_REPOSITORY" -B -ntp
+```
+
+## 反向代理
+
+先用 JDK 21 构建。在项目根目录使用 PowerShell 启动，以下两条启动命令任选一条。默认配置位于 [proxy.properties](ensure-proxy/src/main/resources/proxy.properties)，第二条命令传入完整的外部 UTF-8 文件，路径可替换。
+
+```powershell
+$jar = '.\ensure-proxy\target\ensure-proxy-2.0.0-SNAPSHOT.jar'
+& "$env:JAVA_HOME\bin\java.exe" "-Dstderr.encoding=UTF-8" -jar $jar
+& "$env:JAVA_HOME\bin\java.exe" "-Dstderr.encoding=UTF-8" -jar $jar .\ensure-proxy\src\main\resources\proxy.properties
+```
+
+默认监听 `127.0.0.1:18080`，转发到 `http://127.0.0.1:19090`。只使用可信的配置文件，端口取 1 至 65535。上游必须独立启动。可从另一个终端用合成数据检查转发。
+
+```powershell
+curl.exe -i "http://127.0.0.1:18080/probe?k=one&k=two"
+```
+
+上游未启动时预期返回 JSON 502。按 Ctrl+C 停止监听，最多等待在途请求 10 秒，再关闭客户端连接与上游池。无需手动启动模拟服务即可运行集成测试。
+
+```powershell
+mvn -pl ensure-proxy -am verify -gs .mvn/central-settings.xml "-Dmaven.repo.local=G:\MAVEN_REPOSITORY" -B -ntp
+mvn -pl ensure-proxy -am dependency:tree -gs .mvn/central-settings.xml "-Dmaven.repo.local=G:\MAVEN_REPOSITORY" -B -ntp
+```
+
+- 支持 HTTP/1.1 的 GET、POST、PUT、DELETE、PATCH、OPTIONS 和 HEAD。只接受以斜杠开头的路径，不跟随上游重定向，不支持 CONNECT、协议升级或 HTTPS。
+- 请求和响应按字节聚合，默认分别限制为 1 MiB 和 2 MiB，超限返回 413 和 502。不适合大文件及流式下载。仅处理 identity，压缩请求返回 415，压缩上游响应返回 502。
+- 默认连接超时 3000 ms，上游读空闲超时 5000 ms。上游总等待上限为两者之和。请求和响应过滤链各自使用响应超时，超时返回 504。
+- 访问日志只输出代理生成的请求 ID、方法、配置的接口标识（缺省为 `-`）、状态和耗时。日志不输出原始 URI。
+
+## 外部规则和热更新
+
+从项目根目录运行时，默认读取 [config/rules.json](config/rules.json)。规则文件独立于 JAR，部署时需一并提供。外部 proxy.properties 也需包含以下三项。
+
+| 配置 | 默认值 | 含义 |
+| --- | --- | --- |
+| rules.path | config/rules.json | 相对路径基于启动进程的工作目录。Windows 绝对路径可写成 E:/Ensure/ensure-waf-v2/config/rules.json |
+| rules.reload-enabled | true | false 时只在启动时读取 |
+| rules.reload-interval-ms | 3000 | 每次检查结束后到下次检查的间隔，取正整数毫秒 |
+
+规则文件使用 UTF-8，最大 256 KiB。根对象必须包含正整数 version 和 rules 数组，最多 64 条。每条规则按示例完整填写所有字段，包括 enabled、priority、description、queryTarget 和 allowedIps。禁止重复属性、未知属性、错误类型、重复 ID 和不支持的正则。显式空数组或全部禁用会使启用数量为 0，加载失败不会自动清空规则。
+
+修改时提高 version，建议先写同目录临时文件再原子替换。启动校验失败会停止启动。运行中只有更高版本且通过校验的配置才生效，文件缺失、损坏或版本未提高时继续使用旧快照。修复文件后自动重试。恢复旧规则内容也需要赋予更高版本。版本和统计仅在本次进程内有效。
+
+## 单机限流、封禁和审计
+
+默认配置和省略 `rateLimit`、`ban` 的旧配置均关闭这两项功能。启用默认参数后，同一 IP 在 30 秒内可请求 100 次。第 101 次返回 429，同时首次封禁 60 秒。封禁期间访问任何接口均返回 403。仅启用限流时不会封禁，仅启用封禁时没有新增违规来源。
+
+本地验证时，在外部 proxy.properties 中将 `rules.path` 指向 [config/rules-rate-limit.example.json](config/rules-rate-limit.example.json)，按上文第二条启动命令加载该文件。启动本地模拟上游后，30 秒内按顺序请求 `/sample` 两次、`/second` 一次、`/sample` 一次、`/second` 一次。前三次转发，第四次返回 429 和 `Retry-After: 60`，第五次返回 403。
+
+- `scope=IP` 仅按连接 IP 计数。`IP_ROUTE` 还按 `routes` 中精确匹配解码路径的接口标识分组。相同标识共享配额，未配置路径统一归入 `other`。最多 256 个路径，标识限 1 至 64 个英文字母、数字、点、下划线或短横线，保留 `other`。
+- `windowSeconds` 为 1 至 86400，`maxRequests` 为 1 至 10000，`maxTrackedKeys` 为 1 至 100000。后两项乘积最多 400 万。键满时新键返回 429，建议 1 秒后重试，不计违规。
+- `baseBanSeconds`、`maxBanSeconds`、`historyTtlSeconds` 均为 1 至 31536000 秒，基础时长不得超过上限。默认按 60 秒乘违规次数递增，最多 3600 秒，自上次新增封禁起保留历史 24 小时。`maxTrackedIps` 默认 10000，范围 1 至 100000。历史表满时新 IP 仍受限流，但不新增封禁。
+- 提高版本仅修改普通规则会保留计数和封禁。**任一限流或封禁参数变化会一起清空窗口、封禁和历史**。非法配置保留原策略和状态。重启会清空内存状态。
+- proxy.properties 可选 `audit.queue-capacity`，启动时读取，范围 1 至 65536，默认 1024。队满丢弃新事件并计数。审计仅输出本地事件元数据，不持久化。
+
+## 本地检测验证
+
+默认 JSON 中的三条合成规则仅用于验证链路。路径 `/__ensure_demo_block__` 会被拦截。以下请求先产生参数告警，再因正文标记返回 403，无需启动上游。
+
+```powershell
+curl.exe -i -H "Content-Type: text/plain" --data "ENSURE_DEMO_BLOCK" "http://127.0.0.1:18080/probe?k=ENSURE_DEMO_ALERT"
+mvn -pl ensure-engine -am test -gs .mvn/central-settings.xml "-Dmaven.repo.local=G:\MAVEN_REPOSITORY" -B -ntp
+```
+
+正文检测适用于 JSON、表单和纯文本，按 charset 解码，默认 UTF-8。JSON 按文本匹配，表单另做一次 URL 解码。其他媒体类型不做正文匹配。proxy.max-request-size 必须为 1 至 1048576 字节，超过引擎上限会拒绝启动。更多约束见[架构文档](docs/architecture.md)。
+
+## 管理端启动与关闭
+
+构建成功后，在 PowerShell 中用 JDK 21 运行以下命令。
+
+```powershell
+& "$env:JAVA_HOME\bin\java.exe" -jar .\ensure-admin\target\ensure-admin-2.0.0-SNAPSHOT.jar --server.address=127.0.0.1 --server.port=0
+```
+
+在日志中找到 Tomcat 实际端口，访问本机该端口的根路径。当前未注册业务路由，预期 HTTP 404。按 Ctrl+C 停止，查看关闭日志。自动测试也会使用随机端口，检查真实 HTTP 响应和应用上下文关闭状态。
+
+## 工程文档
+
+- [协作规范](AGENTS.md)
+- [架构与处理流程](docs/architecture.md)
+- [开发路线](docs/roadmap.md)
+- [技术决策](docs/decisions.md)
+- [验证与进度](docs/progress.md)

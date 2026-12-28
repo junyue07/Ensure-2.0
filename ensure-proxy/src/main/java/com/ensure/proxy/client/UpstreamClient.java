@@ -1,0 +1,56 @@
+package com.ensure.proxy.client;
+
+import com.ensure.proxy.config.ProxyConfig;
+import com.ensure.proxy.context.ProxyExchange;
+import com.ensure.proxy.context.ProxyResponse;
+import com.ensure.proxy.exception.ProxyFailure;
+import com.ensure.proxy.handler.HttpMessage;
+import io.netty.channel.ChannelOption;
+import io.netty.handler.codec.http.HttpMethod;
+import reactor.core.publisher.Mono;
+import reactor.netty.http.client.HttpClient;
+import reactor.netty.resources.ConnectionProvider;
+
+import java.time.Duration;
+
+import static com.ensure.proxy.exception.ProxyFailure.Error.*;
+
+public final class UpstreamClient {
+    private final ProxyConfig config;
+    private final HttpClient client;
+
+    public UpstreamClient(ProxyConfig config, ConnectionProvider pool) {
+        this.config = config;
+        client = HttpClient.create(pool)
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, config.connectTimeoutMs())
+                .responseTimeout(Duration.ofMillis(config.responseTimeoutMs()))
+                .disableRetry(true).followRedirect(false).compress(false);
+    }
+
+    /** 始终拼接可信源站与原始路径，禁止客户端 Host、绝对 URI 或重定向选择目的地。 */
+    public Mono<ProxyResponse> forward(ProxyExchange exchange, byte[] body) {
+        var headers = HttpMessage.endToEnd(exchange.requestHeaders);
+        headers.remove("Host").remove("Expect").remove("Content-Length");
+        headers.set("Host", config.upstreamHost() + ":" + config.upstreamPort());
+        headers.set("Accept-Encoding", "identity");
+        headers.set("X-Request-Id", exchange.requestId);
+        headers.set("Content-Length", body.length);
+        return client.headers(h -> h.set(headers))
+                .request(HttpMethod.valueOf(exchange.method))
+                .uri(config.origin() + exchange.rawUri)
+                .send((request, out) -> out.sendByteArray(Mono.just(body)))
+                .response((response, inbound) -> {
+                    if (response.status().code() == 101) return Mono.error(new ProxyFailure(UPSTREAM));
+                    if (!HttpMessage.identity(response.responseHeaders())) {
+                        return Mono.error(new ProxyFailure(UPSTREAM_ENCODING));
+                    }
+                    var endToEnd = HttpMessage.endToEnd(response.responseHeaders());
+                    return HttpMessage.read(inbound, config.maxResponseSize(), RESPONSE_SIZE)
+                            .map(bytes -> new ProxyResponse(response.status().code(), endToEnd, bytes));
+                })
+                .single()
+                // 除读空闲超时外，还要限制持续缓慢分块时的总等待时间。
+                .timeout(Duration.ofMillis((long) config.connectTimeoutMs() + config.responseTimeoutMs()))
+                .onErrorMap(ProxyFailure::upstream);
+    }
+}
