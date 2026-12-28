@@ -41,7 +41,9 @@ public final class UpstreamClient {
                 .send((request, out) -> out.sendByteArray(Mono.just(body)))
                 .response((response, inbound) -> {
                     if (response.status().code() == 101) return Mono.error(new ProxyFailure(UPSTREAM));
-                    if (!HttpMessage.identity(response.responseHeaders())) {
+                    // HEAD、304 等响应的编码描述对应资源，本次没有需要解码的正文。
+                    if (!HttpMessage.bodyless(exchange.method, response.status().code())
+                            && !HttpMessage.identity(response.responseHeaders())) {
                         return Mono.error(new ProxyFailure(UPSTREAM_ENCODING));
                     }
                     var endToEnd = HttpMessage.endToEnd(response.responseHeaders());

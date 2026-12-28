@@ -98,7 +98,6 @@ public final class ProxyHandler {
         exchange.responseStatus = status;
         var headers = HttpMessage.endToEnd(reply.headers());
         boolean head = exchange.method.equals("HEAD");
-        boolean noContent = status == 204 || status == 304 || status == 205;
         if (status == 204) headers.remove("Content-Length");
         else if (status == 205) headers.set("Content-Length", 0);
         else if (status != 304 && (!head || reply.body().length > 0)) {
@@ -109,7 +108,7 @@ public final class ProxyHandler {
         res.status(status).chunkedTransfer(false);
         // setAll 逐项覆盖同名字段，add 才能完整保留多条 Set-Cookie。
         res.responseHeaders().add(headers);
-        if (head || noContent || reply.body().length == 0) return res.send();
+        if (HttpMessage.bodyless(exchange.method, status) || reply.body().length == 0) return res.send();
         return res.sendByteArray(Mono.just(reply.body())).then();
     }
 

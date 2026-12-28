@@ -33,14 +33,20 @@ public final class SecurityRequestContext {
         }
         this.headers = immutableHeaders(headers);
         int query = rawUri.indexOf('?');
-        String rawPath = query < 0 ? rawUri : rawUri.substring(0, query);
-        path = URLDecoder.decode(rawPath.replace("+", "%2B"), UTF_8);
+        path = decodedPath(rawUri);
         queryParameters = query < 0 ? Map.of() : parseQuery(rawUri.substring(query + 1));
         var types = this.headers.getOrDefault("content-type", List.of());
         if (types.size() > 1) throw new IllegalArgumentException("重复的 Content-Type");
         contentType = types.isEmpty() ? "" : types.getFirst();
         this.body = body.clone();
         bodyText = decodeBody(contentType, this.body);
+    }
+
+    /** 请求检测和响应路由使用相同的解码语义，路径中的加号保留原义。 */
+    public static String decodedPath(String rawUri) {
+        int query = rawUri.indexOf('?');
+        String rawPath = query < 0 ? rawUri : rawUri.substring(0, query);
+        return URLDecoder.decode(rawPath.replace("+", "%2B"), UTF_8);
     }
 
     private static Map<String, List<String>> immutableHeaders(Map<String, List<String>> source) {

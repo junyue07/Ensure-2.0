@@ -21,6 +21,7 @@ public final class ProxyFailure extends RuntimeException {
         INTERNAL(500, "Internal proxy error"),
         UPSTREAM(502, "Bad gateway"),
         RESPONSE_SIZE(502, "Upstream body too large"),
+        RESPONSE_PROCESSING(502, "Response processing failed"),
         UPSTREAM_ENCODING(502, "Unsupported upstream encoding"),
         TIMEOUT(504, "Gateway timeout");
 
@@ -50,7 +51,8 @@ public final class ProxyFailure extends RuntimeException {
         Error e = cause instanceof ProxyFailure failure ? failure.error : Error.INTERNAL;
         String json = "{\"code\":\"%s\",\"message\":\"%s\",\"requestId\":\"%s\"}"
                 .formatted(e.name(), e.message, id);
-        return new ProxyResponse(e.status, new DefaultHttpHeaders().set("Content-Type", "application/json; charset=utf-8"),
+        return new ProxyResponse(e.status, new DefaultHttpHeaders().set("Content-Type", "application/json; charset=utf-8")
+                .set("Cache-Control", "private, no-store"),
                 json.getBytes(StandardCharsets.UTF_8), true);
     }
 }

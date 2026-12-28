@@ -1,6 +1,9 @@
 package com.ensure.proxy;
 
+import com.ensure.engine.FieldProcessor;
 import com.ensure.proxy.audit.AsyncAuditPublisher;
+import com.ensure.proxy.filter.JsonResponseFilter;
+import com.ensure.proxy.filter.ResponseFilter;
 import com.ensure.proxy.config.ProxyConfig;
 import com.ensure.proxy.config.RuleReloadService;
 import com.ensure.proxy.filter.WafRequestFilterAdapter;
@@ -24,13 +27,19 @@ public final class ProxyApplication implements AutoCloseable {
     private boolean closed;
 
     public ProxyApplication(ProxyConfig config) throws IOException {
+        this(config, FieldProcessor.hideAll());
+    }
+
+    public ProxyApplication(ProxyConfig config, FieldProcessor processor) throws IOException {
         rules = new RuleReloadService(config.rules());
         audit = new AsyncAuditPublisher(config.auditQueueCapacity(), event -> LOG.info("securityEvent={}", event));
         workers = Schedulers.newBoundedElastic(4, 32, "waf");
         try {
             adapter = new WafRequestFilterAdapter(rules.chain(), audit, workers);
             workers.schedulePeriodically(adapter::cleanup, 1, 1, TimeUnit.SECONDS);
-            server = new ReverseProxyServer(config, List.of(adapter), List.of());
+            List<ResponseFilter> responses = config.responsePolicy().enabled()
+                    ? List.of(new JsonResponseFilter(config, processor, workers)) : List.of();
+            server = new ReverseProxyServer(config, List.of(adapter), responses);
         } catch (RuntimeException failure) {
             closeServices();
             throw failure;

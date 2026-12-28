@@ -19,7 +19,8 @@ public record ProxyResponse(int status, HttpHeaders headers, byte[] body, boolea
     public ProxyResponse withBody(byte[] replacement) {
         var updated = headers.copy();
         updated.remove("ETag").remove("Content-MD5").remove("Digest").remove("Content-Digest")
-                .remove("Repr-Digest").remove("Last-Modified").remove("Content-Length");
+                .remove("Repr-Digest").remove("Last-Modified").remove("Content-Length")
+                .remove("Transfer-Encoding").remove("Content-Range").remove("Accept-Ranges");
         return new ProxyResponse(status, updated, replacement);
     }
 }

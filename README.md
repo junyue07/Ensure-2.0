@@ -4,15 +4,15 @@
 
 目标是面向教育科研场景的轻量级应用层安全防护网关。旧方案的代理、业务模型和外部服务耦合，难以单独验证一次响应如何被处理。新版从独立工程开始，先固定模块边界，再逐步加入代理、识别和脱敏。资源节省和模型效果有待实验验证。
 
-## 阶段 05
+## 阶段 06
 
-已完成四模块工程、最小管理端、固定上游 HTTP 反向代理、纯 Java 请求检测、本地 JSON 策略热更新、单机限流、动态封禁和异步安全审计。代理独立运行，无需管理端或旧服务。尚无远程规则管理、动态脱敏或模型。
+已完成四模块工程、最小管理端、固定上游 HTTP 反向代理、纯 Java 请求检测、规则热更新、单机限流、动态封禁、异步审计和受保护 JSON 响应的批量字段处理。代理可独立运行。尚未接入动态授权策略和识别模型。
 
 | 模块 | 当前内容 | 后续职责 |
 | --- | --- | --- |
-| ensure-contracts | 规则、动作、风险等级、安全事件与发布接口 | 公共配置与更多跨模块契约 |
-| ensure-engine | 请求检测、有序过滤、规则快照、滑动窗口与封禁 | 识别接口和脱敏 |
-| ensure-proxy | HTTP 代理、安全适配器、异步过滤链与有界审计队列 | 推理适配和外部事件发布 |
+| ensure-contracts | 规则、安全事件、候选文本与字段处理结果 | 公共配置与更多跨模块契约 |
+| ensure-engine | 请求检测、规则快照、限流封禁、字段批处理接口与结果校验 | 识别与动态脱敏策略 |
+| ensure-proxy | HTTP 代理、异步过滤链、审计、JSON 字段提取与响应重建 | 推理适配和外部事件发布 |
 | ensure-admin | Spring Boot Web 应用与 JUnit 启停测试 | 用户、权限、规则、策略、审计和统计 |
 
 ## 环境及构建
@@ -96,6 +96,34 @@ mvn -pl ensure-proxy -am dependency:tree -gs .mvn/central-settings.xml "-Dmaven.
 - `baseBanSeconds`、`maxBanSeconds`、`historyTtlSeconds` 均为 1 至 31536000 秒，基础时长不得超过上限。默认按 60 秒乘违规次数递增，最多 3600 秒，自上次新增封禁起保留历史 24 小时。`maxTrackedIps` 默认 10000，范围 1 至 100000。历史表满时新 IP 仍受限流，但不新增封禁。
 - 提高版本仅修改普通规则会保留计数和封禁。**任一限流或封禁参数变化会一起清空窗口、封禁和历史**。非法配置保留原策略和状态。重启会清空内存状态。
 - proxy.properties 可选 `audit.queue-capacity`，启动时读取，范围 1 至 65536，默认 1024。队满丢弃新事件并计数。审计仅输出本地事件元数据，不持久化。
+
+## JSON 响应保护
+
+默认关闭。使用 JDK 21 构建后，可在根目录加载[独立示例配置](config/proxy-json.example.properties)。上游需在本机 19090 端口的 `/education` 返回 [虚构教育科研样例](ensure-proxy/src/test/resources/education.json)。
+
+```powershell
+java -jar .\ensure-proxy\target\ensure-proxy-2.0.0-SNAPSHOT.jar .\config\proxy-json.example.properties
+```
+
+在另一终端执行 `curl.exe -i http://127.0.0.1:18080/education`。独立运行时会将学生姓名、学号、邮箱和前两条项目描述统一替换为 `[已隐藏]`。模拟替换处理器仅用于自动化测试。执行 `mvn -pl ensure-proxy -am test` 可连同本机随机端口上游一起验证，无需手动启动服务。
+
+响应配置从 UTF-8 的 proxy.properties 在启动时读取，变更后需重启。规则文件的版本轮询不修改响应配置。
+
+| 配置 | 默认值 | 作用 |
+| --- | --- | --- |
+| response.enabled | false | 开启时必须配置保护路由 |
+| response.routes | {} | JSON 对象，每个键为路径，值为必需字符串字段的 JSON Pointer 数组 |
+| response.max-depth | 32 | 根容器深度为 1，最高 128 |
+| response.max-nodes | 20000 | 根、容器和所有值各计一次，上限 100000 |
+| response.max-fields | 128 | 每条路由最多配置的指针数量，上限 1024 |
+| response.max-text-length | 8192 | 单个候选文本的 Unicode 码点数 |
+| response.max-total-length | 65536 | 当前响应全部候选文本的码点总数 |
+| response.timeout-ms | 2000 | 解析到重建的总时限，同时受代理响应过滤链超时约束 |
+| response.failure-mode | ERROR | FAILED 默认返回 502，HIDE 只隐藏明确返回 FAILED 的字段 |
+
+路由按去掉查询串、解码一次的路径精确匹配。指针中斜杠写作 `~1`，波浪号写作 `~0`。数组下标从 0 开始。**仅保护显式配置的路径与字段**，别名路由、其他数组元素和新增字段均需单独配置。配置字段必须存在且为字符串，空字符串有效。
+
+保护路由仅接受 UTF-8 的 `application/json` 或 `application/*+json`，允许省略 charset。拒绝压缩正文、分段内容、重复属性、无效结构及缺失或重复的结果。失败返回受控 502，超时返回 504。HEAD、204、205、304 无正文，跳过批处理。普通路由沿用代理的编码及大小限制。
 
 ## 本地检测验证
 

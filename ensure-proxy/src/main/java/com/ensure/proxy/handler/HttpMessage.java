@@ -31,6 +31,10 @@ public final class HttpMessage {
         return headers.getAll("Content-Encoding").stream().allMatch("identity"::equalsIgnoreCase);
     }
 
+    public static boolean bodyless(String method, int status) {
+        return method.equals("HEAD") || status == 204 || status == 205 || status == 304;
+    }
+
     /** 每个入站块仅在回调内读取，由 Reactor Netty 自动释放；异步链只持有堆内字节。 */
     public static Mono<byte[]> read(Flux<ByteBuf> inbound, int limit, ProxyFailure.Error overflow) {
         return inbound.collect(() -> new ByteArrayOutputStream(Math.min(8192, limit)), (bytes, chunk) -> {

@@ -1,5 +1,11 @@
 # 开发进度
 
+## 06 JSON 响应解析与字段处理引擎 · 2026-12-28（本机日期）
+
+- 增加字段契约、FieldProcessor、FieldResults、ResponsePolicy、JsonFieldBatch、JsonResponseFilter、示例配置和测试。接入现有响应链，支持严格解析、批量异步处理、有界重建、缓存与校验头修正。默认关闭保护。
+- JDK 21 离线执行 mvn clean verify。引擎 53 项、代理 184 项、管理端 1 项，合计 238 项，包括原有 165 项。零失败、错误或跳过。运行时依赖树核查通过，contracts 无外部依赖，engine 只依赖 contracts。
+- 本机端到端测试一次提取 5 个字段，模拟器逆序返回后准确重建，超时返回 504 且无原文，断连取消待处理任务。独立 JAR 隐藏 5 个字段，返回 200 和 257 字节，普通路由原样转发。未接入模型或动态授权。
+
 ## 05 访问频率控制、动态封禁与异步安全审计 · 2026-12-28（本机日期）
 
 - 更新 SecurityEvent、RuleRepository、代理适配器、配置、示例、测试及文档。新增 ratelimit 包和 AsyncAuditPublisher，支持单机精确滑动窗口、递增封禁、策略热更新、手动解封和内部统计。默认关闭限流与封禁。

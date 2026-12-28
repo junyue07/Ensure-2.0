@@ -1,0 +1,23 @@
+{
+  "code": 200,
+  "data": {
+    "student": {
+      "name": "林禾",
+      "studentId": "202300123456",
+      "email": "student@example.com"
+    },
+    "projects": [
+      {
+        "name": "星河计划",
+        "description": "林禾参与尚未公开的星河计划。"
+      },
+      {
+        "name": "晨曦计划",
+        "description": "该项目已完成公开展示。"
+      }
+    ],
+    "count": 2,
+    "active": true,
+    "remark": null
+  }
+}

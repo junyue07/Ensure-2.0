@@ -12,7 +12,7 @@ import java.util.Properties;
 
 public record ProxyConfig(String host, int port, String upstreamHost, int upstreamPort,
                           int connectTimeoutMs, int responseTimeoutMs, int maxRequestSize, int maxResponseSize,
-                          RuleFileConfig rules, int auditQueueCapacity) {
+                          RuleFileConfig rules, int auditQueueCapacity, ResponsePolicy responsePolicy) {
     private static final int DEFAULT_AUDIT_CAPACITY = 1024;
     public ProxyConfig(String host, int port, String upstreamHost, int upstreamPort, int connectTimeoutMs,
                        int responseTimeoutMs, int maxRequestSize, int maxResponseSize) {
@@ -20,7 +20,15 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
                 maxResponseSize, new RuleFileConfig(Path.of("config/rules.json"), true, 3000), DEFAULT_AUDIT_CAPACITY);
     }
 
+    public ProxyConfig(String host, int port, String upstreamHost, int upstreamPort, int connectTimeoutMs,
+                       int responseTimeoutMs, int maxRequestSize, int maxResponseSize, RuleFileConfig rules,
+                       int auditQueueCapacity) {
+        this(host, port, upstreamHost, upstreamPort, connectTimeoutMs, responseTimeoutMs, maxRequestSize,
+                maxResponseSize, rules, auditQueueCapacity, ResponsePolicy.OFF);
+    }
+
     public ProxyConfig {
+        java.util.Objects.requireNonNull(responsePolicy, "缺少响应配置");
         range("audit.queue-capacity", auditQueueCapacity, 1, 65536);
         java.util.Objects.requireNonNull(rules, "缺少规则配置");
         validateHost(host, "proxy.host");
@@ -63,7 +71,8 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
                 number(props, "upstream.port"), number(props, "proxy.connect-timeout-ms"),
                 number(props, "proxy.response-timeout-ms"), number(props, "proxy.max-request-size"),
                 number(props, "proxy.max-response-size"), rules,
-                props.containsKey("audit.queue-capacity") ? number(props, "audit.queue-capacity") : DEFAULT_AUDIT_CAPACITY);
+                props.containsKey("audit.queue-capacity") ? number(props, "audit.queue-capacity") : DEFAULT_AUDIT_CAPACITY,
+                ResponsePolicy.load(props));
     }
 
     private static String required(Properties props, String key) {
@@ -72,7 +81,7 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
         return value;
     }
 
-    private static int number(Properties props, String key) {
+    static int number(Properties props, String key) {
         try {
             return Integer.parseInt(required(props, key));
         } catch (NumberFormatException e) {
@@ -80,7 +89,7 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
         }
     }
 
-    private static void range(String key, int value, int min, int max) {
+    static void range(String key, int value, int min, int max) {
         if (value < min || value > max) throw new IllegalArgumentException(key + " 有效范围 " + min + ".." + max);
     }
 
