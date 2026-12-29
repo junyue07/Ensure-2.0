@@ -1,5 +1,24 @@
 # 中文 BERT 本地实验
 
+## 10C 联合推理与离线诊断
+
+沿用 09B、09C、10A 和 10B 的本地产物及既有绘图环境，无训练步骤。仓库根目录运行以下命令。性能脚本建议单独运行，避免其他计算争用 GPU。
+
+```powershell
+$py = '.\ml\.venv\Scripts\python.exe'
+& $py -B -X utf8 ml/scripts/evaluate_joint.py
+& $py -B -X utf8 ml/scripts/position_joint.py
+& $py -B -X utf8 ml/scripts/benchmark_joint.py
+& $py -B -X utf8 ml/scripts/report_joint.py
+& $py -B -X utf8 ml/scripts/plot_joint.py
+& $py -B -X utf8 ml/scripts/predict_joint.py --decoder bio --method G --text "星河计划已对外公开，而云帆工程尚未发布。"
+```
+
+- `ml/src/joint_model.py` 仅接收正文和推理选项。raw 沿用原始 BIO，bio 使用无训练参数的约束解码。F 标记目标，G 隐藏目标名。按原文码点回填，保留人名与机构。空白、标记冲突、超过 128 token、模型异常会抛错，不以空结果代替失败。
+- 评估先比对 94 篇开发原文的冻结摘要、原有预测及指标。A/B 只提供人工项目边界，C/D 从原文走原始解码，E/F 走约束解码，各自依次配 F/G。固定种子 42。每个项目须在同一文本上精确命中区间和公开状态。条件分类只以正确区间为分母。严格区间多报包含边界错误，另统计与真项目无交集的多报。
+- 产物位于 `ml/runs/joint-10c/`。先看 `experiment-report.md`、`error-propagation.md` 和 `reference.json`。位置按人工区间统计，五种子只做重复观测描述。位置诊断只移动白名单中完整独立分句，替名则只对调两个名称，状态留在原语义槽。G 仍能看到另一个名称。对照见 `diagnostics/pending.json` 和 `position-review.md`，已有复核编辑受到保护，未计入正式指标。
+- S1 至 S4 只模拟项目区间遮蔽。S3 仅保留 G 原判已公开且分数达到预设阈值的项目。漏检与未覆盖部分无法通过阈值修复。公开状态不授予权限，全文遮蔽未与 Java STRICT 做等价验证。基准以文本为批单位，测量独立 NER、独立分类和完整级联，按预测项目数分桶，本地耗时不代表网关吞吐量。
+
 ## 10B 目标项目公开状态分类
 
 使用 09A 原始预训练权重、09C 绘图环境与 10A 的本地输出。[实验口径与结果](context-plan.md)及[冻结配置](configs/context-10b.json)说明三种输入、硬标签处理与统一预算。以下命令在仓库根目录执行。
