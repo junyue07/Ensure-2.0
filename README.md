@@ -188,7 +188,7 @@ mvn -pl ensure-proxy -am test -Dtest=SecurityRulesIntegrationTest "-Dsurefire.fa
 
 ## 工程文档
 
-- [08B 离线合成数据与复核清单](dataset/README.md)
+- [08C 离线合成数据、偏差诊断与人工复核](dataset/README.md)
 - [协作规范](AGENTS.md)
 - [架构与处理流程](docs/architecture.md)
 - [开发路线](docs/roadmap.md)

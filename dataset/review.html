@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>教育科研语料复核 · Ensure</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f7;color:#19313c;font:15px/1.65 "Microsoft YaHei",sans-serif}
+main{max-width:1130px;margin:auto;padding:4vh 24px}
+header,nav,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:26px;letter-spacing:.02em;margin:4px 0}
+small,.muted{color:#566c76;font-size:14px}
+.brand{color:#11665f;font:bold 13px/1.5 monospace;letter-spacing:.12em}
+button,select,.pick{font:inherit;cursor:pointer;border:1px solid #bfced1;background:white;border-radius:7px;padding:7px 14px;color:inherit}
+button:hover:not(:disabled),.pick:hover{background:#e4f4f1;color:#064f4a}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible,.pick:focus-within{outline:3px solid #ecad42}
+.primary,button[aria-pressed=true]{color:white;background:#11665f;border-color:#11665f}
+button[data-state=revise][aria-pressed=true]{background:#97421c;border-color:#97421c}
+.pick{position:relative;overflow:hidden}
+.pick input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+.panel{background:white;border:1px solid #d7e1e3;border-radius:13px;padding:24px}
+#start{margin:40px auto;padding:34px;max-width:680px}
+#start h2{margin-top:0}
+#notice{margin:12px 0;min-height:1.5em;color:#11665f}
+#notice.error{color:#9c321e}
+.columns{display:grid;grid-template-columns:295px 1fr;gap:20px;align-items:start;margin-top:16px}
+aside.panel{padding:16px}
+select{min-width:0;flex:1;padding:6px}
+#items{max-height:54vh;overflow:auto;margin-top:12px}
+#items button{display:block;text-align:left;width:100%;border:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#items [aria-current=true]{background:#e0f0ed;color:#105e57}
+#items small{display:block;font-size:12px}
+#text{font-size:22px;line-height:2.1;white-space:pre-wrap;overflow-wrap:anywhere;padding:18px 0}
+#entities{list-style:none;padding:0}
+mark{padding:2px;border-radius:3px;color:#173341;background:#cdebe6}
+.PERSON{background:#ffdfaf}.ORGANIZATION{background:#d9e3ff}.EMAIL{background:#e7daf8}.STUDENT_ID{background:#fbd5df}
+textarea{display:block;width:100%;font:inherit;border:1px solid #bfced1;border-radius:7px;resize:vertical;margin:6px 0 16px;padding:10px}
+hr{border:none;border-top:1px solid #d7e1e3;margin:20px 0}
+#counts{font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+@media(max-width:760px){.columns{grid-template-columns:1fr}#items{max-height:145px}main{padding:16px}.panel{padding:15px}}
+</style>
+<main>
+<header>
+  <div><div class="brand">ENSURE / 语料工作台</div><h1>教育科研语料复核</h1></div>
+  <nav>
+    <label class="pick primary">选择候选文件<input id="file" type="file" accept=".jsonl"></label>
+    <label class="pick" id="restore" hidden>恢复进度<input id="progress" type="file" accept=".json"></label>
+    <button id="save" disabled>导出进度</button>
+  </nav>
+</header>
+<div id="notice" role="status" aria-live="polite">仅在本机处理文件。关闭页面前请导出进度。</div>
+<section id="start" class="panel">
+  <h2>从一份候选文件开始</h2>
+  <p>点击“选择候选文件”，打开 <strong>batch-02 / candidates.jsonl</strong>。核对摘要后将显示 32 条抽样。也可选择第一批文件并恢复已有复核进度。</p>
+  <p>先独立判断原文中的实体边界和项目公开状态，再展开候选标注。项目或名称已对公众披露为 DISCLOSED，明确未公开且没有有效计划为 UNDISCLOSED，计划首次披露为 PLANNED，证据不足为 UNKNOWN。</p>
+  <p class="muted">公开成果、第一次讲解均不足以证明项目首次披露。请勿输入真实个人信息。复核决定仅保留在本页内存中，导出文件含备注。</p>
+</section>
+<section id="workspace" hidden>
+  <div class="bar"><strong id="batch"></strong><span id="counts"></span></div>
+  <div class="columns">
+    <aside class="panel">
+      <div class="bar">
+        <select id="scope" aria-label="复核范围"><option value="sample">抽样清单</option><option value="all">完整批次</option></select>
+        <select id="filter" aria-label="筛选状态"><option value="">全部状态</option><option value="pending">待复核</option><option value="ok">已确认</option><option value="revise">待修改</option></select>
+      </div>
+      <div id="items"></div>
+    </aside>
+    <section class="panel">
+      <p id="empty" hidden>此范围内没有符合筛选条件的条目。</p>
+      <article id="card">
+        <nav><small id="position"></small><div><button id="prev">上一条</button> <button id="next">下一条</button></div></nav>
+        <div id="text"></div>
+        <button id="toggle" aria-controls="entities" aria-expanded="false">展开候选标注</button>
+        <ul id="entities" hidden></ul>
+        <hr>
+        <label>复核备注<textarea rows="3" id="note" placeholder="可记录边界、类型或语境问题。请勿填写真实身份信息。"></textarea></label>
+        <nav><button data-state="pending">待复核</button><button data-state="revise">待修改</button><button data-state="ok">确认通过</button></nav>
+        <p class="muted">可先写备注再选择结论。筛选状态改变时，已处理条目可能移出列表。</p>
+      </article>
+    </section>
+  </div>
+</section>
+</main>
+<script src="batches.js"></script>
+<script src="review.js"></script>
+</html>
