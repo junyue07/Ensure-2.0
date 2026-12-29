@@ -53,5 +53,14 @@ pytorch_model*.bin
 *.h5
 __pycache__/
 .venv/
+*.py[cod]
+/ml/models/
+/ml/runs/
+/ml/.cache/
+/ml/**/*.bin
+/ml/**/*.tmp
+/ml/**/checkpoint-*/
+/ml/*.local.*
+/ml/environment.json
 Thumbs.db
 .DS_Store
