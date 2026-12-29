@@ -1,5 +1,22 @@
 # 中文 BERT 本地实验
 
+## 09C 基线比较、稳定性与遮蔽模拟
+
+依赖下方 09A 环境、原始预训练权重、09B 完整本地运行目录和相同切分。绘图是可选依赖。在仓库根目录执行：
+
+```powershell
+$py = '.\ml\.venv\Scripts\python.exe'
+& $py -I -m pip --isolated --require-virtualenv install --only-binary=:all: --index-url https://pypi.org/simple -c ml/requirements.txt -r ml/requirements-plots.txt
+& $py -I -m pip check
+& $py -B -X utf8 ml/scripts/run_09c.py
+& $py -B -X utf8 ml/scripts/analyze_09c.py
+& $py -B -X utf8 ml/scripts/plot_09c.py
+```
+
+- 首个实验脚本要求 `ml/runs/ner-analysis-09c/` 尚不存在。它复用 09B 评估器，在同一次前向中记录 logits。逐条核验原始预测、错误清单和评分，通过后复用种子 42。约束解码只允许同类 B 或 I 后接 I，跳过特殊位置，无训练参数。保持原模型不变。
+- 另外四个种子各自从预训练权重开始，复用原始训练循环和原始解码，按开发集 Micro-F1 选模。每次保留配置、五轮历史、最佳指标与预测，临时权重通过重载核对后释放。统计包括全部五次，标准差分母为 4。训练计时只包含训练循环，峰值显存为 PyTorch 分配器口径。
+- 后两个脚本可独立重跑，不重新训练。分析读取配对预测并使用原始元数据分组。固定词尾复用 `dataset/diagnose.py`。标点规则只提取成对引号或书名号内的原文。报告 `experiment-report.md` 给出分母和分组约定，`error-analysis.md` 给出每条错误及归因。区间模拟不代表线上脱敏效果。图表保存于 `figures/`，输出 SVG 路径和 300 dpi PNG，需可用的中文字体。
+
 ## 09B 命名实体识别基线
 
 先完成下方 09A 安装与下载，保留原有 `split-08d` 和两份最新复核文件。以下命令在仓库根目录执行，首次生成切分时使用空目录。已有切分时跳过第一条 Python 命令，训练入口会用原切分工具只读重算并核对全部产物。
