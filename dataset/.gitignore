@@ -1,0 +1,5 @@
+# 本地复跑产物和人工决定不入库
+runs/
+review*.json
+decisions*.json
+*.local.md
