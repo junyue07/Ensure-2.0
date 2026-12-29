@@ -8,8 +8,17 @@ import java.util.*;
 public record MaskingPolicySnapshot(long version, boolean enabled, MaskAction defaultAction,
                                     Map<String, Map<String, SensitiveType>> fields,
                                     Map<String, List<String>> textPaths,
-                                    List<MaskingPolicy> policies) {
+                                    List<MaskingPolicy> policies, FreeTextMode freeTextMode) {
+    public enum FreeTextMode { STRICT, ENTITY_ONLY }
+
+    public MaskingPolicySnapshot(long version, boolean enabled, MaskAction defaultAction,
+                                 Map<String, Map<String, SensitiveType>> fields,
+                                 Map<String, List<String>> textPaths, List<MaskingPolicy> policies) {
+        this(version, enabled, defaultAction, fields, textPaths, policies, FreeTextMode.STRICT);
+    }
+
     public MaskingPolicySnapshot {
+        Objects.requireNonNull(freeTextMode);
         if (version < 1 || defaultAction != MaskAction.HIDE || policies.size() > 128 || fields.size() > 256) {
             throw new IllegalArgumentException("脱敏版本、默认动作或配置规模无效");
         }

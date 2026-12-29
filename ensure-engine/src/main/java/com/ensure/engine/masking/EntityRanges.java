@@ -12,7 +12,7 @@ record EntityRanges(SensitiveEntity entity, int from, int to) {
         var sorted = new ArrayList<>(raw);
         sorted.sort(Comparator.comparingInt(SensitiveEntity::start).thenComparingInt(SensitiveEntity::end));
         var spans = new ArrayList<EntityRanges>();
-        var ids = new HashSet<String>();
+        var ids = new HashMap<String, SensitiveEntity>();
         String text = item.originalText();
         int length = text.codePointCount(0, text.length());
         int cursor = 0, chars = 0;
@@ -22,13 +22,15 @@ record EntityRanges(SensitiveEntity entity, int from, int to) {
                     || entity.type() == null || entity.type() == SensitiveType.UNKNOWN || entity.detectionSource() == null) {
                 throw new IllegalArgumentException("非法实体");
             }
+            // 先检查编号再合并相同区间，避免重复区间的别名又指向另一段文本。
+            var existing = ids.putIfAbsent(entity.entityId(), entity);
+            if (existing != null && !existing.equals(entity)) throw new IllegalArgumentException("实体编号冲突");
             if (entity.start() < cursor) {
                 var previous = spans.getLast().entity();
                 if (entity.start() == previous.start() && entity.end() == previous.end()
                         && entity.type() == previous.type()) continue;
                 throw new IllegalArgumentException("实体区间冲突");
             }
-            if (!ids.add(entity.entityId())) throw new IllegalArgumentException("实体编号冲突");
             int from = text.offsetByCodePoints(chars, entity.start() - cursor);
             int to = text.offsetByCodePoints(from, entity.end() - entity.start());
             if (!RuleSensitiveDetector.valid(entity.type(), text.substring(from, to))) {

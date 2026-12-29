@@ -2,19 +2,18 @@
   "version": 1,
   "enabled": true,
   "defaultAction": "HIDE",
+  "freeTextMode": "STRICT",
   "fields": {
     "/education": {
       "/data/student/name": "PERSON",
       "/data/student/studentId": "STUDENT_ID",
       "/data/student/email": "EMAIL",
-      "/data/projects/0/name": "PROJECT",
-      "/data/projects/1/name": "PROJECT"
+      "/data/projects/*/name": "PROJECT"
     }
   },
   "textPaths": {
     "/education": [
-      "/data/projects/0/description",
-      "/data/projects/1/description"
+      "/data/projects/*/description"
     ]
   },
   "policies": [

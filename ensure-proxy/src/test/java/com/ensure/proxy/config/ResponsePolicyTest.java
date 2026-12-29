@@ -10,6 +10,24 @@ import java.util.Properties;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ResponsePolicyTest {
+    @Test void wildcardAndFixedIndexMustNotOverlap() {
+        var props = new Properties();
+        props.setProperty("response.enabled", "true");
+        props.setProperty("response.routes", "{\"/p\":[\"/records/*/name\",\"/records/42/name\"]}");
+        assertThrows(IllegalArgumentException.class, () -> ResponsePolicy.load(props));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/a/*/*/x", "/a/~3", "/a/~2x"})
+    void rejectsMultipleWildcardsAndInvalidEscapes(String path) {
+        assertThrows(IllegalArgumentException.class, () -> ProtectionPath.compile(path));
+    }
+
+    @Test void detectsCrossingPatternsAndRepeatedWildcardPointers() {
+        assertThrows(IllegalArgumentException.class, () -> ProtectionPath.validate(List.of("/*/0/x", "/3/*/x")));
+        assertThrows(IllegalArgumentException.class, () -> ProtectionPath.validate(List.of("/a/*", "/a/*")));
+    }
+
     @Test void enabledExampleAndDisabledDefault() throws Exception {
         assertFalse(ProxyConfig.load().responsePolicy().enabled());
         var policy = ProxyConfig.load("../config/proxy-json.example.properties").responsePolicy();

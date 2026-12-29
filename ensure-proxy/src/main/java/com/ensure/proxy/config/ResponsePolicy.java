@@ -32,20 +32,10 @@ public record ResponsePolicy(boolean enabled, Map<String, List<String>> routes, 
         var copy = new HashMap<String, List<String>>();
         routes.forEach((path, pointers) -> {
             if (!path.startsWith("/") || path.contains("?") || path.contains("#") || path.length() > 512
-                    || pointers.isEmpty() || pointers.size() > maxFields
-                    || new HashSet<>(pointers).size() != pointers.size()) {
+                    || pointers.isEmpty() || pointers.size() > maxFields) {
                 throw new IllegalArgumentException("response.routes 路径、字段数量或唯一性无效");
             }
-            for (String pointer : pointers) {
-                if (!pointer.startsWith("/") || pointer.length() > 1024) {
-                    throw new IllegalArgumentException("response.routes 需要非根 JSON Pointer");
-                }
-                for (int i = 0; i < pointer.length(); i++) {
-                    if (pointer.charAt(i) == '~' && (++i == pointer.length() || "01".indexOf(pointer.charAt(i)) < 0)) {
-                        throw new IllegalArgumentException("response.routes 指针转义无效");
-                    }
-                }
-            }
+            ProtectionPath.validate(pointers);
             copy.put(path, List.copyOf(pointers));
         });
         routes = Map.copyOf(copy);

@@ -35,7 +35,7 @@ class PolicyBasedFieldProcessorTest {
 
     private static MaskingPolicySnapshot snapshot(long version, MaskingPolicy... policies) {
         return new MaskingPolicySnapshot(version, true, HIDE, Map.of(), Map.of("/", List.of("/notes")),
-                List.of(policies));
+                List.of(policies), MaskingPolicySnapshot.FreeTextMode.ENTITY_ONLY);
     }
 
     private SensitiveEntity entity(String id, int from, int to) {
@@ -65,6 +65,11 @@ class PolicyBasedFieldProcessorTest {
         assertTrue(events.stream().allMatch(e -> e.masking().detectionSource() == DetectionSource.FIELD_RULE));
     }
 
+    @Test void duplicateSpanCannotConcealConflictingEntityId() {
+        var detector = spans(entity("first", 1, 3), entity("alias", 1, 3), entity("alias", 3, 5));
+        assertTrue(HIDDEN.equals(process(detector, USER, PART)), "同一实体编号出现在不同区间");
+    }
+
     @Test void changesInLengthDoNotMoveLaterEntities() {
         var rule = new MaskingPolicy("project", true, 1, List.of(PROJECT), List.of(CONFIDENTIAL),
                 List.of("read"), List.of(VIEW), false, REPLACE, "project");
@@ -77,6 +82,15 @@ class PolicyBasedFieldProcessorTest {
         var detector = spans(entity("a", 1, 3));
         assertEquals(HIDDEN, process(detector, USER));
         assertEquals(HIDDEN, process(detector, USER, PART, policy("deny", 90, HIDE, "hide")));
+    }
+
+    @Test void completeDetectionAndFullPermissionCannotRelaxStrictCoverage() {
+        var snapshot = new MaskingPolicySnapshot(1, true, HIDE, Map.of(), Map.of("/", List.of("/notes")),
+                List.of(policy("full", 1, KEEP, "keep")));
+        var result = spans(new SensitiveEntity("e", "x", PERSON, 1, 3, DetectionSource.NER));
+        var processor = new PolicyBasedFieldProcessor(() -> snapshot, (id, r, p) -> USER, result, events::add);
+        assertEquals(HIDDEN, resolve(processor, "demo", ITEM));
+        assertFalse(events.toString().contains("林禾"));
     }
 
     @Test void regexBatchAndAuditContainNoText() {

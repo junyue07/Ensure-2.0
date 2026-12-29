@@ -36,6 +36,7 @@ public interface SensitiveDetector {
             java.util.Objects.requireNonNull(status);
             entities = List.copyOf(entities);
         }
+        /** 只表示识别过程正常结束，不证明文本中不存在遗漏的敏感信息。 */
         public boolean complete() { return status == Status.COMPLETE; }
         public static final Result INCOMPLETE = new Result(Status.INCOMPLETE, List.of());
         public static final Result FAILED = new Result(Status.FAILED, List.of());

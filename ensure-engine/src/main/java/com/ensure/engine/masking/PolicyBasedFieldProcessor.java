@@ -44,14 +44,14 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
         var inputs = new ArrayList<SensitiveDetector.Input>();
         var results = new ArrayList<FieldProcessingResult>(items.size());
         var freeText = Set.copyOf(snapshot.textPaths().getOrDefault(route, List.of()));
+        // 纯空数组没有业务记录，但不能因此绕开整个响应的访问检查。空指针表示根资源。
+        if (items.isEmpty() && !access(requestId, route, "").canReadRecord()) {
+            audit.emit(batch, DATA_ACCESS_DENIED, null, null, null);
+            return CompletableFuture.failedFuture(new RecordDenied());
+        }
         for (var item : items) {
-            AccessContext context;
-            try {
-                context = authorization.resolve(requestId, route, item.fieldPath());
-            } catch (RuntimeException unavailable) {
-                context = AccessContext.ANONYMOUS;
-            }
-            if (context == null || !context.canReadRecord()) {
+            var context = access(requestId, route, item.fieldPath());
+            if (!context.canReadRecord()) {
                 audit.emit(batch, DATA_ACCESS_DENIED, null, null, null);
                 return CompletableFuture.failedFuture(new RecordDenied());
             }
@@ -60,8 +60,8 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
                 results.add(hidden(item));
                 continue;
             }
-            var declared = snapshot.declaredType(route, item.fieldPath());
-            if ((declared == null && !freeText.contains(item.fieldPath()))
+            var declared = snapshot.declaredType(route, item.configuredPath());
+            if ((declared == null && !freeText.contains(item.configuredPath()))
                     || item.originalText().length() > RuleSensitiveDetector.MAX_CHARS) {
                 audit.emit(batch, MASKING_FAILED, null, null, null);
                 results.add(hidden(item));
@@ -93,6 +93,14 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
         return CompletableFuture.completedFuture(List.copyOf(results));
     }
 
+    private AccessContext access(String requestId, String route, String pointer) {
+        try {
+            return Objects.requireNonNullElse(authorization.resolve(requestId, route, pointer), AccessContext.ANONYMOUS);
+        } catch (RuntimeException unavailable) {
+            return AccessContext.ANONYMOUS;
+        }
+    }
+
     private FieldProcessingResult processField(MaskingAudit.Batch batch, MaskingPolicySnapshot snapshot,
                                                 SensitiveDetector.Input input, AccessContext access,
                                                 SensitiveDetector.Result detection) {
@@ -100,6 +108,15 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
         String text = item.originalText();
         if (!detection.complete()) throw new IllegalStateException("识别未完成");
         var spans = EntityRanges.resolve(item, detection.entities(), input.declaredType());
+        // 识别状态仅说明任务是否完成。只有策略显式选择 ENTITY_ONLY 才允许保留未识别片段。
+        if (input.declaredType() == null && snapshot.freeTextMode() == MaskingPolicySnapshot.FreeTextMode.STRICT) {
+            for (var span : spans) {
+                var entity = span.entity();
+                audit.emit(batch, SENSITIVE_DETECTED, entity, classifier.classify(entity.type(), access), null);
+            }
+            audit.emit(batch, DATA_MASKED, null, null, null);
+            return hidden(item);
+        }
         if (spans.isEmpty()) {
             // 所有传入的指针都是强制保护字段。未检出与识别异常分开审计，均不放回原文。
             audit.emit(batch, DATA_MASKED, null, null, null);

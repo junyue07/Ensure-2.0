@@ -5,7 +5,7 @@ import com.ensure.contracts.TextCandidate;
 import com.ensure.engine.FieldResults;
 import com.ensure.proxy.config.ResponsePolicy;
 import com.ensure.proxy.exception.ProxyFailure;
-import com.fasterxml.jackson.core.JsonPointer;
+import com.ensure.proxy.config.ProtectionPath;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -43,7 +43,7 @@ record JsonFieldBatch(JsonNode root, List<TextCandidate> items, List<Target> tar
     }
 
     static JsonFieldBatch parse(JsonMapper mapper, ResponsePolicy policy, String requestId,
-                                List<JsonPointer> pointers, byte[] body) throws IOException {
+                                List<ProtectionPath> pointers, byte[] body) throws IOException {
         String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString();
         JsonNode root = mapper.readTree(json);
         if (root == null || !root.isContainerNode()) throw new IOException("需要 JSON 对象或数组");
@@ -51,17 +51,28 @@ record JsonFieldBatch(JsonNode root, List<TextCandidate> items, List<Target> tar
         var items = new ArrayList<TextCandidate>(pointers.size());
         var targets = new ArrayList<Target>(pointers.size());
         int budget = policy.maxTotalLength();
-        for (var pointer : pointers) {
-            var node = root.at(pointer);
-            if (!node.isTextual()) throw new IOException("必需字段缺失或类型异常");
-            String text = node.textValue();
-            int length = text.codePointCount(0, text.length());
-            if (length > policy.maxTextLength() || length > budget) throw new IOException("候选文本超限");
-            budget -= length;
-            var last = pointer.last();
-            String name = last.getMatchingProperty();
-            items.add(new TextCandidate(requestId + ":" + items.size(), pointer.toString(), name, text));
-            targets.add(new Target(root.at(pointer.head()), name, last.getMatchingIndex()));
+        for (var path : pointers) {
+            JsonNode array = path.array() == null ? null : root.at(path.array());
+            if (array != null && !array.isArray()) throw new IOException("通配段需要数组");
+            int size = array == null ? 1 : array.size();
+            // 在展开前核对剩余配额。单个通配段不会产生多层数组的组合中间集。
+            if (size > policy.maxFields() - items.size()) throw new IOException("展开字段数超限");
+            var field = path.field();
+            for (int i = 0; i < size; i++) {
+                JsonNode base = array == null ? root : array.get(i);
+                JsonNode node = base.at(field);
+                if (!node.isTextual()) throw new IOException("必需字段缺失或类型异常");
+                String text = node.textValue();
+                int length = text.codePointCount(0, text.length());
+                if (length > policy.maxTextLength() || length > budget) throw new IOException("候选文本超限");
+                budget -= length;
+                String actual = array == null ? field.toString() : path.array() + "/" + i + field;
+                // /list/* 直接定位数组中的字符串，其余情况从当前元素定位父节点。
+                var target = field.matches() ? new Target(array, Integer.toString(i), i)
+                        : new Target(base.at(field.head()), field.last().getMatchingProperty(), field.last().getMatchingIndex());
+                items.add(new TextCandidate(requestId + ":" + items.size(), actual, target.name(), text, path.template()));
+                targets.add(target);
+            }
         }
         return new JsonFieldBatch(root, List.copyOf(items), List.copyOf(targets));
     }

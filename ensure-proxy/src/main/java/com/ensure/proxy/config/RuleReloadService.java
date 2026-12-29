@@ -76,8 +76,13 @@ public final class RuleReloadService implements AutoCloseable {
         var next = JsonRuleLoader.parseMasking(candidate, response);
         var old = currentMask.get();
         if (old != null && next.version() <= old.version()) throw new IllegalArgumentException("脱敏版本必须递增");
+        // 路径集合已与启动配置逐项核对。还要禁止热更新移除类型约束或把整字段改为自由文本。
+        if (old != null && !old.fields().equals(next.fields())) {
+            throw new IllegalArgumentException("变更保护字段类型或分类需要重启");
+        }
         int enabled = next.enabled() ? (int) next.policies().stream().filter(p -> p.enabled()).count() : 0;
         currentMask.set(next);
+        LOG.info("脱敏配置 version={} freeTextMode={}", next.version(), next.freeTextMode());
         return new Loaded(next.version(), enabled);
     }
 

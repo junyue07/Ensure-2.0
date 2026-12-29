@@ -57,7 +57,9 @@ final class JsonRuleLoader {
     /** 脱敏策略和 WAF 共用严格的 UTF-8 JSON 解析器，但使用各自的版本和业务校验。 */
     static MaskingPolicySnapshot parseMasking(byte[] bytes, ResponsePolicy response) throws IOException {
         String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-        var policy = MAPPER.readValue(json, MaskingPolicySnapshot.class);
+        if (!(MAPPER.readTree(json) instanceof ObjectNode root)) throw new IOException("缺少脱敏配置");
+        if (!root.has("freeTextMode")) root.put("freeTextMode", "STRICT");
+        var policy = MAPPER.treeToValue(root, MaskingPolicySnapshot.class);
         if (policy == null || !response.routes().keySet().containsAll(policy.fields().keySet())
                 || !response.routes().keySet().containsAll(policy.textPaths().keySet())) {
             throw new IOException("未知脱敏路由");

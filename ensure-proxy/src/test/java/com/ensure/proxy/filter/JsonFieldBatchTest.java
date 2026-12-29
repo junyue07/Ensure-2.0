@@ -4,7 +4,7 @@ import com.ensure.contracts.FieldProcessingResult;
 import com.ensure.contracts.TextCandidate;
 import com.ensure.engine.FieldResults;
 import com.ensure.proxy.config.ResponsePolicy;
-import com.fasterxml.jackson.core.JsonPointer;
+import com.ensure.proxy.config.ProtectionPath;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,7 +25,7 @@ class JsonFieldBatchTest {
 
     private JsonFieldBatch parse(String body, String... paths) throws IOException {
         return JsonFieldBatch.parse(mapper, policy, "r", java.util.Arrays.stream(paths)
-                .map(JsonPointer::compile).toList(), body.getBytes(UTF_8));
+                .map(ProtectionPath::compile).toList(), body.getBytes(UTF_8));
     }
 
     @Test void escapedNamesEmptyKeyAndNestedArrays() throws Exception {
@@ -87,7 +87,37 @@ class JsonFieldBatchTest {
     }
 
     @Test void rejectsMalformedUtf8() {
-        assertThrows(IOException.class, () -> JsonFieldBatch.parse(mapper, policy, "r", List.of(JsonPointer.compile("/x")),
+        assertThrows(IOException.class, () -> JsonFieldBatch.parse(mapper, policy, "r", List.of(ProtectionPath.compile("/x")),
                 new byte[]{'{','"','x','"',':','"',(byte) 0xff,'"','}'}));
+    }
+
+    @Test void wildcardExpandsIntoEscapedStandardPointersAndLiteralStar() throws Exception {
+        var batch = parse("{\"a/b~\":[{\"*\":\"林\"},{\"*\":\"禾\"}],\"~2\":\"甲\"}",
+                "/a~1b~0/*/~2", "/~02");
+        assertEquals(List.of("/a~1b~0/0/*", "/a~1b~0/1/*", "/~02"),
+                batch.items().stream().map(TextCandidate::fieldPath).toList());
+        assertEquals("*", batch.items().getFirst().fieldName());
+        assertEquals("/a~1b~0/*/~2", batch.items().getFirst().configuredPath());
+        var results = batch.items().stream().map(item -> new FieldProcessingResult(item.itemId(), HIDE, null)).toList();
+        var root = mapper.readTree(batch.rebuild(mapper, policy, results, 1024));
+        for (var item : batch.items()) assertEquals(FieldResults.HIDDEN, root.at(item.fieldPath()).asText());
+    }
+
+    @Test void wildcardNeverMatchesAnObjectEvenIfKeyIsStar() {
+        assertThrows(IOException.class, () -> parse("{\"a\":{\"*\":{\"x\":\"x\"}}}", "/a/*/x"));
+    }
+
+    @Test void directArrayOfStringsHasIndividualTargets() throws Exception {
+        var batch = parse("[\"甲\",\"乙\",\"丙\",\"丁\"]", "/*");
+        assertEquals(List.of("/0", "/1", "/2", "/3"), batch.items().stream().map(TextCandidate::fieldPath).toList());
+        var results = batch.items().stream().map(item -> new FieldProcessingResult(item.itemId(), REPLACE,
+                item.fieldName())).toList();
+        assertEquals("[\"0\",\"1\",\"2\",\"3\"]", new String(batch.rebuild(mapper, policy, results, 1024), UTF_8));
+    }
+
+    @Test void expandedPathsShareFieldAndTextBudgets() {
+        assertThrows(IOException.class, () -> parse("[\"a\",\"b\",\"c\",\"d\",\"e\"]", "/*"));
+        assertThrows(IOException.class, () -> parse("[\"1234\",\"5678\"]", "/*"));
+        assertThrows(IOException.class, () -> parse("[\"a\",\"123456\"]", "/*"));
     }
 }

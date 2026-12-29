@@ -9,7 +9,7 @@ import com.ensure.proxy.context.ProxyExchange;
 import com.ensure.proxy.context.ProxyResponse;
 import com.ensure.proxy.exception.ProxyFailure;
 import com.ensure.proxy.handler.HttpMessage;
-import com.fasterxml.jackson.core.JsonPointer;
+import com.ensure.proxy.config.ProtectionPath;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -30,7 +30,7 @@ public final class JsonResponseFilter implements ResponseFilter {
     private final FieldProcessor processor;
     private final Scheduler workers;
     private final JsonMapper mapper;
-    private final Map<String, List<JsonPointer>> routes;
+    private final Map<String, List<ProtectionPath>> routes;
 
     public JsonResponseFilter(ProxyConfig config, FieldProcessor processor, Scheduler workers) {
         policy = config.responsePolicy();
@@ -38,9 +38,9 @@ public final class JsonResponseFilter implements ResponseFilter {
         this.processor = Objects.requireNonNull(processor);
         this.workers = Objects.requireNonNull(workers);
         mapper = JsonFieldBatch.mapper(policy);
-        var paths = new HashMap<String, List<JsonPointer>>();
+        var paths = new HashMap<String, List<ProtectionPath>>();
         policy.routes().forEach((path, fields) ->
-                paths.put(path, fields.stream().map(JsonPointer::compile).toList()));
+                paths.put(path, fields.stream().map(ProtectionPath::compile).toList()));
         routes = Map.copyOf(paths);
     }
 
