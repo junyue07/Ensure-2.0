@@ -1,5 +1,23 @@
 # 中文 BERT 本地实验
 
+## 10B 目标项目公开状态分类
+
+使用 09A 原始预训练权重、09C 绘图环境与 10A 的本地输出。[实验口径与结果](context-plan.md)及[冻结配置](configs/context-10b.json)说明三种输入、硬标签处理与统一预算。以下命令在仓库根目录执行。
+
+```powershell
+$py = '.\ml\.venv\Scripts\python.exe'
+& $py -B -X utf8 ml/scripts/train_context.py
+& $py -B -X utf8 ml/scripts/analyze_context.py
+& $py -B -X utf8 ml/scripts/plot_context.py
+& $py -B -X utf8 ml/scripts/challenge_context.py
+& $py -B -X utf8 ml/scripts/report_context.py
+& $py -B -X utf8 ml/scripts/predict_context.py --method G --text "星河计划已对外公开，而云帆工程尚未发布。" --target 0 4 --target 11 15
+```
+
+首次训练要求 `ml/runs/context-10b/` 不存在。先核对 10A 数据与原始区间、归属及摘要。训练采用独立随机流生成提及排列，按方法和种子保存配置、历史、最佳与末轮指标、预测和错误。15 次实验均重载最佳模型复算，长期保留 E、F、G 各自种子 42 的 `best/`。训练秒数仅统计同步后的更新循环，另记含评估、保存和重载的总运行时间。
+
+已有结果可直接执行统计、绘图、报告或推理入口。挑战清单已有时禁止覆盖。推理支持重复指定 `--target`，区间为原文 Unicode 码点左闭右开，超长拒绝截断。只从本地参考模型读取参数，无需输入标签。Softmax 为未校准分数。
+
 ## 10A 目标项目公开状态数据与规则诊断
 
 需要 09A 离线分词器、09B 的原始切分和 09C 绘图依赖。仓库根目录执行以下命令。
@@ -15,7 +33,7 @@ python -B -X utf8 -m unittest discover -s dataset
 - 两个入口只更新本地 `ml/runs/context-analysis-10a/` 的相应产物。第一个核对切分清单和每个原始区间，逐次导出 PROJECT 提及、分布、训练集偏差及开发集预测与评估。第二个从 JSON 生成 `analysis-report.md` 和中文图。没有训练步骤。
 - 标签编号按 DISCLOSED、UNDISCLOSED、PLANNED、UNKNOWN 从零递增。区间始终相对未标记正文，目标标记保留原文码点。仅在内存副本注册两个特殊 token，词表大小和编号见 `distribution.json`。只有正文或按区间构造的输入可用于预测，元数据用于追踪和统计。文本公开状态独立于访问授权。
 - 关键词和语料偏差只从训练集分析。多数类同票按编号选取。B 只读原文，C、D 用目标两侧窗口或最近标点与转折词限定的分句，去掉目标名称。固定规则及冲突顺序见 [context_rules.py](src/context_rules.py)。判定不明时回退 UNKNOWN。风险分母是对应真实类别的提及数，零分母记为未定义。
-- [10B 对照计划](context-plan.md)及[共享配置](configs/context-10b.json)仅用于后续实验设计。
+- 10A 只生成数据、规则诊断与方案副本。10B 训练由独立入口显式执行。
 
 ## 09C 基线比较、稳定性与遮蔽模拟
 
