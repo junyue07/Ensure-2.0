@@ -1,8 +1,28 @@
-# 09A 本地中文 BERT 验证
+# 中文 BERT 本地实验
+
+## 09B 命名实体识别基线
+
+先完成下方 09A 安装与下载，保留原有 `split-08d` 和两份最新复核文件。以下命令在仓库根目录执行，首次生成切分时使用空目录。已有切分时跳过第一条 Python 命令，训练入口会用原切分工具只读重算并核对全部产物。
+
+```powershell
+$py = '.\ml\.venv\Scripts\python.exe'
+python -B -X utf8 dataset/split.py --seed 42 --review1 dataset/runs/review-batch-01-next.json --review2 dataset/runs/review-batch-02-next.json --out dataset/runs/split-09b
+& $py -B -X utf8 ml/scripts/train_ner.py --check-only
+& $py -B -X utf8 ml/scripts/train_ner.py
+& $py -B -X utf8 ml/scripts/predict_ner.py --text "科研项目《霁光航标》获批。"
+& $py -B -X utf8 ml/scripts/predict_ner.py --demo
+```
+
+- 训练入口逐 ID 比较两次切分。检查批次、复核数量、泄漏、原文码点、完整分词长度及 BIO 往返。任何异常停止训练。输入只取正文。PERSON、ORGANIZATION、PROJECT 按固定七标签监督，其他位置标 O，自动特殊位置和动态补齐标 -100。学号、邮箱与披露状态不作为分类目标。若超过 128，按全量最长序列提高预算，超过模型位置上限拒绝截断。
+- [固定配置](configs/ner-baseline.json)使用全参数 AdamW，FP16，种子 42 固定 Python、NumPy、PyTorch、CUDA 和数据加载器。启用确定性算法，关闭 cuDNN 自动调优，跨硬件或软件版本不保证逐位一致。预检使用最长训练样本补齐到预算长度，释放预检模型后重新设种子。显存不足时预检从 8×2 依次改为 4×4、2×8。每组按有效 token 总数归一，尾组保留。每轮 25 次更新，共 125 次，前 13 次线性预热，此后线性衰减。记录本轮最后一次更新使用的学习率。
+- 每轮在全部开发样本上以 FP32 推理。孤立或类型不匹配的 I 计为非法转移并按该类型 B 解码，不参考答案。只接受样本 ID、类别、起点、终点全匹配。P、R 或 F1 分母为零时记零。micro-F1 严格提升才保存。重载分词器和最佳权重，逐条核对开发集实体、非法转移和指标。
+- 结果仅保存在 `ml/runs/ner-baseline/`。其中 `best/` 可通过推理脚本的 `--model` 独立指定。配置、历史、评分、预测、错误记录及报告均留在本机。重跑请通过 `--run` 指定新名称。演示文本仅用于观察原始输出，不参与模型选择。正式独立测试集尚未构建。
+
+## 09A 本地中文 BERT 验证
 
 独立的 Windows x64 工程。只使用四条虚构文本和满长夹具，不读取训练集、开发集或复核记录，不写训练权重。Maven、Java 代理与标准库数据工程均不加载此环境。
 
-## 安装与复跑
+### 安装与复跑
 
 在仓库根目录以 PowerShell 运行。需要 Python 3.13.2 和已有的兼容 NVIDIA 驱动。无需激活虚拟环境、配置 PATH、安装独立 CUDA Toolkit 或 cuDNN。安装和首次下载需要联网，任一步报错请先停止并排查。
 
@@ -28,7 +48,7 @@ $py = '.\ml\.venv\Scripts\python.exe'
 python -B -X utf8 -m unittest discover -s dataset
 ```
 
-## 结果判读
+### 结果判读
 
 成功运行会在本地 `ml/runs/` 更新三份 JSON。以本次进程退出状态为准，失败时上次的文件可能仍在。
 
@@ -36,7 +56,7 @@ python -B -X utf8 -m unittest discover -s dataset
 - `offsets.json` 记录基础 BERT 的参数量、隐藏维度、CUDA 前向输出形状及每条样例的 token、起止码点与原文切片。
 - `smoke.json` 记录带新分类头的七标签模型。分类头随机初始化的加载提示符合预期。固定种子 42，AdamW 学习率 2e-5，FP16 自动混合精度与梯度缩放，单进程加载。优先 batch 4，仅 CUDA 显存不足时按 2、1 重试并记录。10 步均检查有限 loss、有效梯度、优化器步数与分类头参数变化。首末 loss 取第 1、10 步更新前的值，平均耗时包含首步初始化、数据搬运和检查，两端同步 CUDA。额外一步每条含 126 个正文 token 与两个特殊 token，独立记录显存峰值。已分配和保留显存均为 PyTorch 分配器口径，单位 MiB。数值受机器负载影响，仅验证训练可运行。
 
-## 偏移约束
+### 偏移约束
 
 沿用[原文码点左闭右开规范](../dataset/ANNOTATION.md)。仅对 PERSON、ORGANIZATION、PROJECT 使用 BIO，加 O 共七类，公开状态不参与。夹具逐项校验原文切片，起止或覆盖不完整直接报错。自动加入的特殊 token 和 padding 标签为 -100。
 

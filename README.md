@@ -189,7 +189,7 @@ mvn -pl ensure-proxy -am test -Dtest=SecurityRulesIntegrationTest "-Dsurefire.fa
 ## 工程文档
 
 - [08D 离线合成数据、分组切分与人工复核](dataset/README.md)
-- [09A 中文 BERT 本地环境与 GPU 训练验证](ml/README.md)
+- [09A–09B 中文 BERT 本地环境、NER 微调与离线推理](ml/README.md)
 - [协作规范](AGENTS.md)
 - [架构与处理流程](docs/architecture.md)
 - [开发路线](docs/roadmap.md)

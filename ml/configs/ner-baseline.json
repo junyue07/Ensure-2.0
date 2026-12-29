@@ -1,0 +1,18 @@
+{
+  "model": "google-bert/bert-base-chinese",
+  "max_length": 128,
+  "batch_size": 8,
+  "gradient_accumulation_steps": 2,
+  "effective_batch_size": 16,
+  "epochs": 5,
+  "learning_rate": 0.00002,
+  "optimizer": "AdamW",
+  "weight_decay": 0.01,
+  "warmup_ratio": 0.1,
+  "scheduler": "linear",
+  "max_grad_norm": 1.0,
+  "seed": 42,
+  "fp16": true,
+  "num_workers": 0,
+  "dynamic_padding": true
+}
