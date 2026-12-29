@@ -4,7 +4,7 @@
 
 目标是面向教育科研场景的轻量级应用层安全防护网关。旧方案的代理、业务模型和外部服务耦合，难以单独验证一次响应如何被处理。新版从独立工程开始，先固定模块边界，再逐步加入代理、识别和脱敏。资源节省和模型效果有待实验验证。
 
-## 阶段 07.1
+## 阶段 07.2
 
 已完成四模块工程、最小管理端、固定上游 HTTP 反向代理、请求检测、规则热更新、单机限流、封禁、异步审计和基于业务属性的 JSON 字段脱敏。当前采用字段与格式规则，尚未接入真实业务认证、NER 或上下文模型。
 
@@ -163,6 +163,18 @@ mvn -pl ensure-engine -am test -gs .mvn/central-settings.xml "-Dmaven.repo.local
 ```
 
 正文检测适用于 JSON、表单和纯文本，按 charset 解码，默认 UTF-8。JSON 按文本匹配，表单另做一次 URL 解码。其他媒体类型不做正文匹配。proxy.max-request-size 必须为 1 至 1048576 字节，超过引擎上限会拒绝启动。更多约束见[架构文档](docs/architecture.md)。
+
+### 基础 Web 规则与效果复测
+
+默认的三条演示规则保持不变。要单独使用 [26 条基础防护规则](config/rules-security.example.json)，在外部代理配置中设置 `rules.path=config/rules-security.example.json`，从项目根目录启动。该文件独立加载，不与默认文件合并。修改内容后提高版本号，代理在下次轮询成功时切换。
+
+使用 JDK 21 在根目录运行以下测试。它自行创建随机端口的回环代理和模拟上游，只修改临时规则副本。已缓存依赖的本机可在命令末尾追加 `-gs .mvn/central-settings.xml "-Dmaven.repo.local=G:\MAVEN_REPOSITORY" -B -ntp -o`。
+
+```powershell
+mvn -pl ensure-proxy -am test -Dtest=SecurityRulesIntegrationTest "-Dsurefire.failIfNoSpecifiedTests=false"
+```
+
+该参数允许依赖模块没有同名测试。控制台的 `category TP FP TN FN` 表按请求统计规则命中、告警和真实阻断。参见[合成样本](ensure-proxy/src/test/java/com/ensure/proxy/SecuritySamples.java)、[统计口径](docs/architecture.md#阶段-072-基础-web-规则与评估)和[本轮实测](docs/progress.md)。示例只覆盖有限的风险特征，教学材料也可能触发告警。
 
 ## 管理端启动与关闭
 
