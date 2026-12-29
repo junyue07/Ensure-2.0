@@ -3,6 +3,7 @@ const el = id => document.getElementById(id);
 const labels = {pending: "待复核", ok: "已确认", revise: "待修改"};
 const buttons = document.querySelectorAll("[data-state]");
 let batch, rows, decisions, current, visible, dirty = false, loading = false;
+let devIds = null;
 
 function notify(message, error = false) {
     el("notice").textContent = message;
@@ -33,6 +34,49 @@ function exportData() {
             sample_ids: batch.sample_ids, decisions};
 }
 
+async function sha256(bytes) {
+    const hash = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, "0")).join("");
+}
+
+async function loadSplit(file) {
+    if (!file || loading || el("splitPick").hidden) return;
+    loading = true;
+    try {
+        const data = JSON.parse(await file.text());
+        const map = data.assignments;
+        if (data.schema !== "ensure-split-1" || !Number.isSafeInteger(data.seed) ||
+            data.inputs?.[batch.batch]?.["candidates.jsonl"] !== batch.candidates_sha256) {
+            throw Error("切分清单与候选批次不匹配");
+        }
+        // 按 Python 生成器的键序及 LF 重建摘要，加载清单不写入任何决定。
+        const canonical = {};
+        for (const id of Object.keys(map).sort()) {
+            const entry = map[id];
+            if (!sameKeys(entry, ["batch", "group", "split"]) ||
+                !["train", "dev"].includes(entry.split) || rows.has(id) !== (entry.batch === batch.batch)) {
+                throw Error("切分条目或批次归属异常");
+            }
+            canonical[id] = {batch: entry.batch, group: entry.group, split: entry.split};
+        }
+        const hash = await sha256(new TextEncoder().encode(JSON.stringify(canonical) + "\n"));
+        if (hash !== data.assignment_sha256 || ![...rows.keys()].every(id => Object.hasOwn(map, id))) {
+            throw Error("切分摘要不匹配或缺少样本");
+        }
+        devIds = [...rows.keys()].filter(id => map[id].split === "dev");
+        el("devOption").disabled = false;
+        el("scope").value = "dev";
+        el("filter").value = "pending";
+        current = null;
+        render();
+        notify("种子 " + data.seed + " · 已定位本批开发集。待修改项单独隔离，导出保留本批所有决定。");
+    } catch (error) {
+        notify(error instanceof SyntaxError ? "切分清单不是有效的 JSON。" : error.message, true);
+    } finally {
+        loading = false;
+    }
+}
+
 async function openFile(file, restore) {
     if (!file || loading) return;
     loading = true;
@@ -44,8 +88,7 @@ async function openFile(file, restore) {
             if (!batch) throw Error("请先选择候选文件");
             records = checkReview(JSON.parse(source));
         } else {
-            const hash = await crypto.subtle.digest("SHA-256", bytes);
-            const sha = Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, "0")).join("");
+            const sha = await sha256(bytes);
             next = batches.find(b => b.candidates_sha256 === sha);
             if (!next) throw Error("候选文件摘要与已登记批次不一致");
             data = new Map(source.trimEnd().split("\n").map(line => {
@@ -59,19 +102,22 @@ async function openFile(file, restore) {
         if (!restore) {
             batch = next;
             rows = data;
+            devIds = null;
         }
         decisions = records;
         dirty = false;
         current = null;
-        el("scope").value = "sample";
-        el("filter").value = "";
+        el("splitPick").hidden = !restore;
+        el("devOption").disabled = !devIds;
+        el("scope").value = devIds ? "dev" : "sample";
+        el("filter").value = devIds ? "pending" : "";
         el("batch").textContent = batch.batch + " · SHA-256 " + batch.candidates_sha256.slice(0, 12) + "… 已核对";
         el("batch").title = batch.candidates_sha256;
         el("save").disabled = false;
         el("start").hidden = true;
         el("workspace").hidden = el("restore").hidden = false;
         render();
-        notify(restore ? "已恢复本批次的复核进度。" : "已载入合成候选。若有历史记录，请先恢复进度。");
+        notify(restore ? "已恢复进度。可载入 split-manifest.json 复核本批开发集。" : "已载入合成候选。若有历史记录，请先恢复进度。");
     } catch (error) {
         notify(error instanceof SyntaxError ? "文件不是有效的 JSON。" : error.message, true);
     } finally {
@@ -108,7 +154,8 @@ function showLabels(expanded) {
 }
 
 function render(index = 0) {
-    const ids = el("scope").value === "sample" ? batch.sample_ids : [...rows.keys()];
+    const scope = el("scope").value;
+    const ids = scope === "dev" ? devIds : scope === "sample" ? batch.sample_ids : [...rows.keys()];
     const filter = el("filter").value;
     visible = ids.filter(id => !filter || decisions[id].status === filter);
     if (!visible.includes(current)) current = visible[Math.min(index, visible.length - 1)];
@@ -142,6 +189,10 @@ function changed() {
     notify("进度尚未导出，关闭页面前请保存文件。");
 }
 
+el("splitFile").onchange = event => {
+    loadSplit(event.target.files[0]);
+    event.target.value = "";
+};
 for (const name of ["file", "progress"]) {
     el(name).onchange = event => {
         openFile(event.target.files[0], name === "progress");

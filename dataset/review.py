@@ -23,12 +23,16 @@ def unique_object(pairs):
 
 
 def manifest(directory):
-    files = build.verify(directory)
+    return manifest_for_files(directory.name, build.verify(directory))
+
+
+def manifest_for_files(batch, files):
+    """让校验和切分消费同一份已验证的候选字节。"""
     raw = files["candidates.jsonl"]
     ids = [json.loads(line)["id"] for line in raw.splitlines()]
     sample = re.findall(r"^## .+ · ([a-z0-9-]+)$", files["review.md"].decode(), re.MULTILINE)
     require(sample and len(set(sample)) == len(sample) and set(sample) <= set(ids), "抽样清单 ID 错误")
-    return dict(batch=directory.name, candidates_sha256=hashlib.sha256(raw).hexdigest(),
+    return dict(batch=batch, candidates_sha256=hashlib.sha256(raw).hexdigest(),
                 count=len(ids), sample_ids=sample), set(ids)
 
 
@@ -53,8 +57,13 @@ def validate(review, manifest_data):
 def read_review(path, directory):
     if not path.is_file():
         raise ValueError("未找到本地复核文件，未导入任何决定")
-    data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_object)
-    return validate(data, manifest(directory))
+    return parse_review(path.read_bytes(), manifest(directory))[0]
+
+
+def parse_review(raw, manifest_data):
+    data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_object)
+    counts = validate(data, manifest_data)
+    return counts, {uid: record["status"] for uid, record in data["decisions"].items()}
 
 
 def browser_manifest():

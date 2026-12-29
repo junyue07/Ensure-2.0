@@ -48,6 +48,7 @@ hr{border:none;border-top:1px solid #d7e1e3;margin:20px 0}
   <nav>
     <label class="pick primary">选择候选文件<input id="file" type="file" accept=".jsonl"></label>
     <label class="pick" id="restore" hidden>恢复进度<input id="progress" type="file" accept=".json"></label>
+    <label class="pick" id="splitPick" hidden>载入切分清单<input id="splitFile" type="file" accept=".json"></label>
     <button id="save" disabled>导出进度</button>
   </nav>
 </header>
@@ -55,6 +56,7 @@ hr{border:none;border-top:1px solid #d7e1e3;margin:20px 0}
 <section id="start" class="panel">
   <h2>从一份候选文件开始</h2>
   <p>点击“选择候选文件”，打开 <strong>batch-02 / candidates.jsonl</strong>。核对摘要后将显示 32 条抽样。也可选择第一批文件并恢复已有复核进度。</p>
+  <p>开发集复核请按批次操作。先选择候选文件并恢复该批次的进度，再载入 <strong>split-manifest.json</strong>。页面会优先显示待复核项，导出始终包含本批全部记录。</p>
   <p>先独立判断原文中的实体边界和项目公开状态，再展开候选标注。项目或名称已对公众披露为 DISCLOSED，明确未公开且没有有效计划为 UNDISCLOSED，计划首次披露为 PLANNED，证据不足为 UNKNOWN。</p>
   <p class="muted">公开成果、第一次讲解均不足以证明项目首次披露。请勿输入真实个人信息。复核决定仅保留在本页内存中，导出文件含备注。</p>
 </section>
@@ -63,7 +65,7 @@ hr{border:none;border-top:1px solid #d7e1e3;margin:20px 0}
   <div class="columns">
     <aside class="panel">
       <div class="bar">
-        <select id="scope" aria-label="复核范围"><option value="sample">抽样清单</option><option value="all">完整批次</option></select>
+        <select id="scope" aria-label="复核范围"><option value="sample">抽样清单</option><option value="all">完整批次</option><option id="devOption" value="dev" disabled>开发集</option></select>
         <select id="filter" aria-label="筛选状态"><option value="">全部状态</option><option value="pending">待复核</option><option value="ok">已确认</option><option value="revise">待修改</option></select>
       </div>
       <div id="items"></div>

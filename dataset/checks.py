@@ -140,16 +140,18 @@ def diversity(rows):
             "单项目计划语境过度依赖固定词")
 
 
+def pattern(row):
+    """只对检测副本替换实体和普通编号，形成跨批可比较的模板。"""
+    parts, start = [], 0
+    for e in row["entities"]:
+        parts.extend((row["text"][start:e["start"]], "{" + e["type"] + "}"))
+        start = e["end"]
+    parts.append(row["text"][start:])
+    return re.sub(r"[0-9]{10,12}", "#", normalize("".join(parts)))
+
+
 def check_links(rows, metadata, reference, previous):
     """跨批核对实体与分组命名空间，并检查去掉实体后的同源句式。"""
-    def pattern(row):
-        parts, start = [], 0
-        for e in row["entities"]:
-            parts.extend((row["text"][start:e["start"]], "{" + e["type"] + "}"))
-            start = e["end"]
-        parts.append(row["text"][start:])
-        return re.sub(r"[0-9]{10,12}", "#", normalize("".join(parts)))
-
     def names(data):
         return {normalize(e["surface"]) for r in data for e in r["entities"] if e["type"] == "PROJECT"}
 
