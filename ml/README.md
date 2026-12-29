@@ -1,5 +1,22 @@
 # 中文 BERT 本地实验
 
+## 10A 目标项目公开状态数据与规则诊断
+
+需要 09A 离线分词器、09B 的原始切分和 09C 绘图依赖。仓库根目录执行以下命令。
+
+```powershell
+$py = '.\ml\.venv\Scripts\python.exe'
+& $py -B -X utf8 ml/scripts/context_10a.py
+& $py -B -X utf8 ml/scripts/context_report.py
+& $py -B -X utf8 -m unittest discover -s ml/tests
+python -B -X utf8 -m unittest discover -s dataset
+```
+
+- 两个入口只更新本地 `ml/runs/context-analysis-10a/` 的相应产物。第一个核对切分清单和每个原始区间，逐次导出 PROJECT 提及、分布、训练集偏差及开发集预测与评估。第二个从 JSON 生成 `analysis-report.md` 和中文图。没有训练步骤。
+- 标签编号按 DISCLOSED、UNDISCLOSED、PLANNED、UNKNOWN 从零递增。区间始终相对未标记正文，目标标记保留原文码点。仅在内存副本注册两个特殊 token，词表大小和编号见 `distribution.json`。只有正文或按区间构造的输入可用于预测，元数据用于追踪和统计。文本公开状态独立于访问授权。
+- 关键词和语料偏差只从训练集分析。多数类同票按编号选取。B 只读原文，C、D 用目标两侧窗口或最近标点与转折词限定的分句，去掉目标名称。固定规则及冲突顺序见 [context_rules.py](src/context_rules.py)。判定不明时回退 UNKNOWN。风险分母是对应真实类别的提及数，零分母记为未定义。
+- [10B 对照计划](context-plan.md)及[共享配置](configs/context-10b.json)仅用于后续实验设计。
+
 ## 09C 基线比较、稳定性与遮蔽模拟
 
 依赖下方 09A 环境、原始预训练权重、09B 完整本地运行目录和相同切分。绘图是可选依赖。在仓库根目录执行：
