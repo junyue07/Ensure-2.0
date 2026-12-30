@@ -1,6 +1,6 @@
 # Ensure-WAF 2.0 架构
 
-## 阶段 07.2 已实现的 Maven 依赖
+## 阶段 11B 已实现的 Maven 依赖
 
 箭头由使用方指向直接依赖。图中省略父 POM 和测试依赖。admin 和 proxy 分别有独立入口，contracts 定义纯 Java 契约，engine 为进程内安全库。
 
@@ -14,7 +14,14 @@ flowchart LR
     E --> C
     A[ensure-admin] --> C
     A --> W[Spring Boot Web]
+    I[ensure-inference] --> C
+    I --> J
+    I --> O[ONNX Runtime CPU]
+    I --> T[DJL Tokenizers]
+    I --> D[JNA]
 ```
+
+[推理模块](../ensure-inference/README.md) 可独立运行。它同步返回码点区间与公开状态，不持有请求上下文，不执行授权。代理和引擎均未依赖它。
 
 ## 已实现的代理处理流程
 
@@ -78,7 +85,7 @@ flowchart LR
     U[客户端] <--> P[HTTP 反向代理]
     P <--> B[教育科研业务服务]
     P <--> E[安全引擎]
-    P -->|合规范围内的待识别文本| N[独立推理服务]
+    P -->|合规范围内的待识别文本| N[本地推理模块]
     N -->|实体区间和语境标签| P
     A[管理端] -->|版本化规则| P
     P -->|脱敏后的安全事件| A

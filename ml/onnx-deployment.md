@@ -1,5 +1,7 @@
 # 11A 本地部署与 Java 对照约定
 
+11B 的 [Java 运行和复验说明](../ensure-inference/README.md) 使用上述阶段冻结的两张图。在仓库根目录运行 `ml/.venv/Scripts/python.exe ml/scripts/java_dev_reference.py`，逐篇从原文生成对照并核对 10C 结果，再独立计算人工边界分类。仅写入本地 `ml/runs/onnx-11b/dev-reference.json`。Java 演示不读取开发集或调用 Python。
+
 ## 固定资源
 
 启动前按 [操作说明](README.md) 执行完整性检查。根目录 `models/manifest.json` 记录 10C 基线、来源实验与提交、原始 safetensors 和部署文件的 SHA-256、版本及真实张量签名。目录 `ner/` 与 `context/` 各有独立词表和分词器。应同时保留分词器 JSON、词表、特殊标记配置以及 G 的 `added_tokens.json`。清单用于检查完整性，发布时还需通过可信渠道交付清单。
