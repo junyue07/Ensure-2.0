@@ -4,6 +4,8 @@ import com.ensure.engine.FieldProcessor;
 import com.ensure.engine.SecurityRequestContext;
 import com.ensure.engine.masking.PolicyBasedFieldProcessor;
 import com.ensure.proxy.config.ProxyConfig;
+import com.ensure.proxy.config.AuthConfig;
+import com.ensure.proxy.auth.RecordAuthorization;
 import com.ensure.proxy.config.ResponsePolicy;
 import com.ensure.proxy.context.ProxyExchange;
 import com.ensure.proxy.context.ProxyResponse;
@@ -26,6 +28,7 @@ public final class JsonResponseFilter implements ResponseFilter {
             "application/(?:[a-z0-9!#$&^_.+-]+\\+)?json(?:\\s*;\\s*charset\\s*=\\s*(?:utf-8|\"utf-8\"))?",
             Pattern.CASE_INSENSITIVE);
     private final ResponsePolicy policy;
+    private final AuthConfig auth;
     private final int limit;
     private final FieldProcessor processor;
     private final Scheduler workers;
@@ -34,6 +37,10 @@ public final class JsonResponseFilter implements ResponseFilter {
 
     public JsonResponseFilter(ProxyConfig config, FieldProcessor processor, Scheduler workers) {
         policy = config.responsePolicy();
+        auth = config.auth();
+        if (auth != null && !(processor instanceof PolicyBasedFieldProcessor)) {
+            throw new IllegalArgumentException("认证路由必须使用授权脱敏处理器");
+        }
         limit = config.maxResponseSize();
         this.processor = Objects.requireNonNull(processor);
         this.workers = Objects.requireNonNull(workers);
@@ -65,7 +72,10 @@ public final class JsonResponseFilter implements ResponseFilter {
                     if (reply.body().length > limit) throw new ProxyFailure(RESPONSE_SIZE);
                     return JsonFieldBatch.parse(mapper, policy, exchange.requestId, pointers, reply.body());
                 }).subscribeOn(workers)
-                .flatMap(batch -> Mono.fromFuture(processor.process(exchange.requestId, route, batch.items()))
+                .flatMap(batch -> Mono.fromFuture(auth == null
+                        ? processor.process(exchange.requestId, route, batch.items())
+                        : ((PolicyBasedFieldProcessor) processor).process(exchange.requestId, route, batch.items(),
+                            RecordAuthorization.bind(auth, exchange.identity(), route, batch.root())))
                         .switchIfEmpty(Mono.error(() -> new ProxyFailure(RESPONSE_PROCESSING)))
                         .publishOn(workers)
                         .map(results -> {

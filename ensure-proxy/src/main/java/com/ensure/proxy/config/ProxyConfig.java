@@ -13,7 +13,13 @@ import java.util.Properties;
 public record ProxyConfig(String host, int port, String upstreamHost, int upstreamPort,
                           int connectTimeoutMs, int responseTimeoutMs, int maxRequestSize, int maxResponseSize,
                           RuleFileConfig rules, int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath,
-                          AiConfig ai) {
+                          AiConfig ai, AuthConfig auth) {
+    public ProxyConfig(String host, int port, String upstreamHost, int upstreamPort, int connectTimeoutMs,
+                       int responseTimeoutMs, int maxRequestSize, int maxResponseSize, RuleFileConfig rules,
+                       int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath, AiConfig ai) {
+        this(host, port, upstreamHost, upstreamPort, connectTimeoutMs, responseTimeoutMs, maxRequestSize,
+                maxResponseSize, rules, auditQueueCapacity, responsePolicy, maskingPath, ai, null);
+    }
     public ProxyConfig(String host, int port, String upstreamHost, int upstreamPort, int connectTimeoutMs,
                        int responseTimeoutMs, int maxRequestSize, int maxResponseSize, RuleFileConfig rules,
                        int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath) {
@@ -42,6 +48,12 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
     }
 
     public ProxyConfig {
+        if (auth != null) {
+            if (maskingPath == null || !"127.0.0.1".equals(host) || !"127.0.0.1".equals(upstreamHost)) {
+                throw new IllegalArgumentException("本地认证需要脱敏策略和回环地址");
+            }
+            auth.validate(responsePolicy);
+        }
         java.util.Objects.requireNonNull(responsePolicy, "缺少响应配置");
         if (ai.enabled() && (maskingPath == null || ai.timeoutMs() >= responsePolicy.timeoutMs()
                 || ai.timeoutMs() >= responseTimeoutMs)) {
@@ -90,6 +102,7 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
         var rules = new RuleFileConfig(Path.of(required(props, "rules.path")), reload,
                 number(props, "rules.reload-interval-ms"));
         for (String key : props.stringPropertyNames()) {
+            if (key.startsWith("auth.") && !key.equals("auth.path")) throw new IllegalArgumentException("未知认证配置项");
             if (key.startsWith("ai.") && !key.equals("ai.path")) throw new IllegalArgumentException("未知 AI 配置项");
         }
         var ai = props.containsKey("ai.path") ? JsonRuleLoader.ai(Path.of(required(props, "ai.path"))) : AiConfig.OFF;
@@ -98,7 +111,8 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
                 number(props, "proxy.response-timeout-ms"), number(props, "proxy.max-request-size"),
                 number(props, "proxy.max-response-size"), rules,
                 props.containsKey("audit.queue-capacity") ? number(props, "audit.queue-capacity") : DEFAULT_AUDIT_CAPACITY,
-                ResponsePolicy.load(props), props.containsKey("masking.path") ? Path.of(required(props, "masking.path")) : null, ai);
+                ResponsePolicy.load(props), props.containsKey("masking.path") ? Path.of(required(props, "masking.path")) : null, ai,
+                props.containsKey("auth.path") ? AuthConfig.file(Path.of(required(props, "auth.path")), AuthConfig.class) : null);
     }
 
     private static String required(Properties props, String key) {

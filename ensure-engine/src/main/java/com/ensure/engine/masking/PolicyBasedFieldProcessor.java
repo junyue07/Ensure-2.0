@@ -45,6 +45,12 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
     /** 在现有有界工作线程内执行本地基线。先核对每条记录，再执行检测，整批只读一次版本。 */
     @Override
     public CompletableFuture<List<FieldProcessingResult>> process(String requestId, String route, List<TextCandidate> items) {
+        return process(requestId, route, items, authorization);
+    }
+
+    /** 显式传入当前响应的授权映射，跨线程时仅携带本次请求的不可变属性。 */
+    public CompletableFuture<List<FieldProcessingResult>> process(String requestId, String route,
+            List<TextCandidate> items, AuthorizationContextProvider provider) {
         var snapshot = snapshots.get();
         var batch = new MaskingAudit.Batch(requestId, snapshot.version(), System.nanoTime());
         var contexts = new HashMap<String, AccessContext>();
@@ -52,12 +58,12 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
         var results = new ArrayList<FieldProcessingResult>(items.size());
         var freeText = Set.copyOf(snapshot.textPaths().getOrDefault(route, List.of()));
         // 纯空数组没有业务记录，但不能因此绕开整个响应的访问检查。空指针表示根资源。
-        if (items.isEmpty() && !access(requestId, route, "").canReadRecord()) {
+        if (items.isEmpty() && !access(provider, requestId, route, "").canReadRecord()) {
             audit.emit(batch, DATA_ACCESS_DENIED, null, null, null);
             return CompletableFuture.failedFuture(new RecordDenied());
         }
         for (var item : items) {
-            var context = access(requestId, route, item.fieldPath());
+            var context = access(provider, requestId, route, item.fieldPath());
             if (!context.canReadRecord()) {
                 audit.emit(batch, DATA_ACCESS_DENIED, null, null, null);
                 return CompletableFuture.failedFuture(new RecordDenied());
@@ -156,9 +162,9 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
         return List.copyOf(results);
     }
 
-    private AccessContext access(String requestId, String route, String pointer) {
+    private static AccessContext access(AuthorizationContextProvider provider, String requestId, String route, String pointer) {
         try {
-            return Objects.requireNonNullElse(authorization.resolve(requestId, route, pointer), AccessContext.ANONYMOUS);
+            return Objects.requireNonNullElse(provider.resolve(requestId, route, pointer), AccessContext.ANONYMOUS);
         } catch (RuntimeException unavailable) {
             return AccessContext.ANONYMOUS;
         }

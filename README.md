@@ -4,15 +4,15 @@
 
 目标是面向教育科研场景的轻量级应用层安全防护网关。旧方案的代理、业务模型和外部服务耦合，难以单独验证一次响应如何被处理。新版从独立工程开始，先固定模块边界，再逐步加入代理、识别和脱敏。资源节省和模型效果有待实验验证。
 
-## 阶段 11C
+## 阶段 11D
 
-已完成最小管理端、固定上游 HTTP 反向代理、请求检测、规则热更新、单机限流、封禁、异步审计和基于业务属性的 JSON 字段脱敏。代理可选择在授权后对指定自由文本调用本地 NER 和上下文分类。[AI 演示与验证](docs/ai-inference.md)使用虚构数据和服务端测试身份。默认关闭 AI，正式入口尚未接入业务认证。
+已完成最小管理端、固定上游 HTTP 反向代理、请求检测、规则热更新、单机限流、封禁、异步审计和基于业务属性的 JSON 字段脱敏。代理可选择在授权后对指定自由文本调用本地 NER 和上下文分类。[AI 演示与验证](docs/ai-inference.md)使用虚构数据和服务端测试身份。默认关闭 AI 和认证。可选[本机账户、会话与项目授权演示](docs/auth.md)通过实际登录在同一接口对照五个账户。
 
 | 模块 | 当前内容 | 后续职责 |
 | --- | --- | --- |
 | ensure-contracts | 规则、安全事件、候选文本、敏感实体与脱敏决策 | 公共配置与更多跨模块契约 |
 | ensure-engine | 请求检测、限流封禁、批量字段处理、实体合并和属性脱敏决策 | 业务授权适配 |
-| ensure-proxy | HTTP 代理、异步过滤链、审计、JSON 字段处理及有界推理调度 | 外部事件发布 |
+| ensure-proxy | HTTP 代理、本地认证与会话、异步过滤链、审计、JSON 字段处理及有界推理调度 | 外部事件发布 |
 | ensure-admin | Spring Boot Web 应用与 JUnit 启停测试 | 用户、权限、规则、策略、审计和统计 |
 | [ensure-inference](ensure-inference/README.md) | 本地 CPU ONNX 级联推理、命令行演示及跨语言复验 | 持续验证部署一致性 |
 
@@ -137,7 +137,7 @@ java -jar .\ensure-proxy\target\ensure-proxy-2.0.0-SNAPSHOT.jar .\config\proxy-j
 java -jar .\ensure-proxy\target\ensure-proxy-2.0.0-SNAPSHOT.jar .\config\proxy-masking.example.properties
 ```
 
-动态配置要求开启响应保护，并通过 `masking.path` 指定 UTF-8 策略文件。相对路径基于启动目录。**命令行入口没有可信业务身份**，在本地上游返回合规示例 JSON 时，访问 `/education` 会得到 403。客户端自行声明的身份、角色和成员关系不生效。未配置 `masking.path` 时保留原有的统一隐藏模式。
+动态配置要求开启响应保护，并通过 `masking.path` 指定 UTF-8 策略文件。相对路径基于启动目录。未设置 `auth.path` 的命令行入口没有可信业务身份，在本地上游返回合规示例 JSON 时，访问 `/education` 会得到 403。客户端自行声明的身份、角色和成员关系不生效。未配置 `masking.path` 时保留原有的统一隐藏模式。
 
 本地验证可运行 `mvn -pl ensure-proxy -am test`。其中 `MaskingIntegrationTest` 启动随机端口的上游与真实代理，通过服务端注入的测试授权方切换属性。以下结果基于同一份虚构 JSON，测试身份没有接入真实认证系统。
 

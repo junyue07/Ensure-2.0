@@ -12,6 +12,12 @@ public final class ProxyFailure extends RuntimeException {
     public enum Error {
         TARGET(400, "Invalid request target or upgrade"),
         INVALID_INPUT(400, "Invalid request data"),
+        UNAUTHORIZED(401, "Authentication required"),
+        LOGIN_FAILED(401, "Login failed"),
+        LOGIN_LIMIT(429, "Too many login attempts"),
+        SESSION_LIMIT(503, "Session capacity exhausted"),
+        CONTENT_TYPE(415, "Expected application/json"),
+        NOT_FOUND(404, "Not found"),
         BLOCKED(403, "Access denied"),
         BANNED(403, "Access denied"),
         RATE_LIMITED(429, "Too many requests"),

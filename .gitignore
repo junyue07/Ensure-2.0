@@ -28,6 +28,8 @@ settings-local.xml
 *.local.yml
 *.local.yaml
 config/local/
+/config/accounts.json
+*.credentials.clixml
 # 密钥
 secrets/
 *.key

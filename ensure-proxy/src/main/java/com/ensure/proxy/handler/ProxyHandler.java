@@ -55,8 +55,10 @@ public final class ProxyHandler {
                 || exchange.requestHeaders.contains("Upgrade")) throw new ProxyFailure(TARGET);
         if (!HttpMessage.identity(exchange.requestHeaders)) throw new ProxyFailure(ENCODING);
         String length = exchange.requestHeaders.get("Content-Length");
-        if (length != null && Long.parseLong(length) > config.maxRequestSize()) throw new ProxyFailure(REQUEST_SIZE);
-        return HttpMessage.read(req.receive(), config.maxRequestSize(), REQUEST_SIZE)
+        int limit = config.auth() != null && exchange.rawUri.startsWith("/auth/")
+                ? Math.min(2048, config.maxRequestSize()) : config.maxRequestSize();
+        if (length != null && Long.parseLong(length) > limit) throw new ProxyFailure(REQUEST_SIZE);
+        return HttpMessage.read(req.receive(), limit, REQUEST_SIZE)
                 .flatMap(bytes -> filterRequest(exchange, bytes))
                 .flatMap(reply -> filterResponse(exchange, reply));
     }

@@ -1,0 +1,47 @@
+{
+  "accountsPath": "config/local/accounts.json",
+  "sessionSeconds": 1800,
+  "maxSessions": 256,
+  "loginsPerMinute": 20,
+  "permissions": {
+    "STUDENT": ["education.read"],
+    "TEACHER": ["education.read", "project.read"],
+    "ADMIN": ["education.read", "education.full", "project.read", "project.export", "project.share"]
+  },
+  "routes": {
+    "/api/research/projects": {
+      "kind": "PROJECTS",
+      "scene": "VIEW"
+    },
+    "/api/research/export": {
+      "kind": "PROJECTS",
+      "scene": "EXPORT"
+    },
+    "/api/research/share": {
+      "kind": "PROJECTS",
+      "scene": "EXTERNAL_SHARE"
+    },
+    "/api/student": {
+      "kind": "STUDENT",
+      "scene": "VIEW"
+    }
+  },
+  "projects": {
+    "P001": {
+      "published": true,
+      "members": []
+    },
+    "P002": {
+      "published": false,
+      "members": ["U003"]
+    },
+    "P003": {
+      "published": false,
+      "members": ["U004"]
+    },
+    "P004": {
+      "published": false,
+      "members": []
+    }
+  }
+}

@@ -54,6 +54,10 @@ final class JsonRuleLoader {
         }
     }
 
+    static <T> T strictRead(String json, Class<T> type) throws IOException {
+        return MAPPER.readValue(json, type);
+    }
+
     static AiConfig ai(Path file) throws IOException {
         try {
             var json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(read(file))).toString();

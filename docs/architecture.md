@@ -1,6 +1,8 @@
 # Ensure-WAF 2.0 架构
 
-## 阶段 11C 已实现的 Maven 依赖
+## 阶段 11D 已实现的 Maven 依赖
+
+11D 保留原模块依赖。启用[本地认证](auth.md)后，AuthFilter 首先处理本地认证接口，业务请求检查路由权限并将不可变身份绑定到本次 ProxyExchange。随后执行原 WAF 检测并转发。JsonResponseFilter 从同一棵响应树读取项目 ID，按可信目录生成本响应专用的 AuthorizationContextProvider，交给现有逐记录授权和脱敏流程。身份与模型输入分离，授权事件和字段审计用代理生成的 requestId 关联。
 
 箭头由使用方指向直接依赖。图中省略父 POM 和测试依赖。admin 和 proxy 分别有独立入口，contracts 定义纯 Java 契约，engine 为进程内安全库。
 

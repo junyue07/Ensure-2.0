@@ -18,6 +18,14 @@ public final class ProxyExchange {
     public final String upstreamAddress;
     public final Map<String, Object> attributes = new ConcurrentHashMap<>();
     public volatile int responseStatus;
+    private volatile com.ensure.contracts.RequestIdentity identity;
+
+    public void authenticate(com.ensure.contracts.RequestIdentity verified) {
+        if (identity != null) throw new IllegalStateException("身份不可重复绑定");
+        identity = java.util.Objects.requireNonNull(verified);
+    }
+
+    public com.ensure.contracts.RequestIdentity identity() { return identity; }
 
     public ProxyExchange(HttpServerRequest request, String origin) {
         var remote = request.remoteAddress();

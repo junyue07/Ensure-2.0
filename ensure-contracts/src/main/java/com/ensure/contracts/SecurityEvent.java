@@ -10,7 +10,7 @@ public record SecurityEvent(UUID eventId, String requestId, String ruleId, RuleT
                             Masking masking) {
     public enum Type {
         RULE_ALERT, RULE_BLOCK, RATE_LIMITED, IP_BANNED, IP_UNBANNED,
-        SENSITIVE_DETECTED, DATA_MASKED, MASKING_FAILED, DATA_ACCESS_DENIED
+        SENSITIVE_DETECTED, DATA_MASKED, MASKING_FAILED, DATA_ACCESS_DENIED, ACCESS_GRANTED
     }
 
     public record Masking(SensitiveType sensitiveType, SensitivityLevel sensitivityLevel, int entityCount,

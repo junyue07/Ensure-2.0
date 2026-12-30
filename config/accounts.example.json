@@ -1,0 +1,34 @@
+{
+  "users": [
+    {
+      "userId": "U001",
+      "username": "student01",
+      "enabled": true,
+      "roles": ["STUDENT"]
+    },
+    {
+      "userId": "U002",
+      "username": "teacher01",
+      "enabled": true,
+      "roles": ["TEACHER"]
+    },
+    {
+      "userId": "U003",
+      "username": "member01",
+      "enabled": true,
+      "roles": ["TEACHER"]
+    },
+    {
+      "userId": "U004",
+      "username": "member02",
+      "enabled": true,
+      "roles": ["TEACHER"]
+    },
+    {
+      "userId": "U005",
+      "username": "admin01",
+      "enabled": true,
+      "roles": ["ADMIN"]
+    }
+  ]
+}
