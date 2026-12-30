@@ -48,6 +48,10 @@ checkpoints/
 *.ckpt
 *.safetensors
 *.onnx
+*.onnx.data
+/models/
+/dataset/runs/
+/dataset/review*.json
 pytorch_model*.bin
 *.gguf
 *.h5

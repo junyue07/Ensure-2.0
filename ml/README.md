@@ -1,5 +1,26 @@
 # 中文 BERT 本地实验
 
+## 11A ONNX 部署准备
+
+固定 09B 第 4 轮 NER 和 10B G 第 5 轮，种子均为 42。依赖 10C 的本地参考摘要。仓库根目录执行以下命令。已生成部署目录时跳过首次导出，直接执行检查。所有命令使用原有虚拟环境。
+
+```powershell
+$py = '.\ml\.venv\Scripts\python.exe'
+& $py -I -m pip --isolated --require-virtualenv install --only-binary=:all: --index-url https://pypi.org/simple -c ml/requirements.txt -r ml/requirements-onnx.txt
+& $py -I -m pip check
+& $py -B -X utf8 ml/scripts/export_onnx.py
+& $py -B -X utf8 ml/scripts/export_onnx.py --check
+& $py -B -X utf8 ml/scripts/validate_onnx.py
+& $py -B -X utf8 ml/scripts/java_fixtures.py
+& $py -B -X utf8 ml/scripts/benchmark_onnx.py
+& $py -B -X utf8 -m unittest discover -s ml/tests
+python -B -X utf8 -m unittest discover -s dataset
+```
+
+- [部署与跨语言约定](onnx-deployment.md)说明输入输出、区间和外部解码。首次导出在临时目录完成检查，再发布至仓库根目录 `models/`。已有目录不会被覆盖。检查入口只读取部署资源。禁止同时安装 CPU 与 GPU 版 ONNX Runtime。
+- 本地结果位于 `ml/runs/onnx-11a/`。形状矩阵、逐项差异及开发集指标见 `parity.json`，两端的原始业务结果见 `predictions.json`。验证脚本不训练模型。脚本按顺序运行，避免性能测量期间并发推理。
+- `benchmark_onnx.py` 分别启动独立的 Windows 子进程。中断时用参数 `torch` 或 `ort` 重跑对应后端，再用 `report` 校验完整性并汇总至 `benchmark.json` 和 `benchmark.md`。每组预热 8 批，测量 100 批。P99 为升序第 99 个值，尾部估计对负载敏感。输入为固定的 17、16、18 token 短文本，按篇统计。无项目场景不调用分类器。工作集包括 Python、共用的 PyTorch 预处理和模型运行时，不能直接推算 Java 内存或网关吞吐量。
+
 ## 10C 联合推理与离线诊断
 
 沿用 09B、09C、10A 和 10B 的本地产物及既有绘图环境，无训练步骤。仓库根目录运行以下命令。性能脚本建议单独运行，避免其他计算争用 GPU。
