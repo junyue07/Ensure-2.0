@@ -43,6 +43,18 @@ class LifecycleIT {
                 new Deployment(dir, List.of(), true), new InferenceConfig(dir)));
     }
 
+    @Test void deadlineAfterNerSkipsSecondGraphAndKeepsSessionReusable() throws Exception {
+        try (var engine = new Inference(new InferenceConfig(ROOT))) {
+            var checks = new java.util.concurrent.atomic.AtomicInteger();
+            assertThrows(CancellationException.class, () ->
+                    engine.inferBatch(List.of(ONE), () -> checks.incrementAndGet() == 2));
+            assertEquals(1L, engine.timings().get("nerCalls"));
+            assertFalse(engine.timings().containsKey("contextCalls"));
+            assertEquals(Status.OK, engine.infer(ONE).status());
+            assertEquals(1L, engine.timings().get("contextCalls"));
+        }
+    }
+
     @Test void mixedBatchAndConcurrentClose() throws Exception {
         var engine = new Inference(new InferenceConfig(ROOT));
         try (engine; var pool = Executors.newFixedThreadPool(4)) {

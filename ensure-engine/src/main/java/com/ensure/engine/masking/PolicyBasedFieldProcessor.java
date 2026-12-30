@@ -187,6 +187,9 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
             return hidden(item);
         }
         var output = new StringBuilder(text.length());
+        // 当前授权只绑定记录和字段，没有绑定到具体提及。多处项目不能共享一次公开或成员授权。
+        boolean ambiguousGrant = input.declaredType() == null && (access.published() || access.projectMember())
+                && spans.stream().filter(s -> s.entity().type() == SensitiveType.PROJECT).limit(2).count() > 1;
         boolean changed = false;
         boolean hideField = false;
         int cursor = 0;
@@ -202,6 +205,10 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
                     decision = restricted;
                     level = SensitivityLevel.CONFIDENTIAL;
                 }
+            }
+            if (ambiguousGrant && entity.type() == SensitiveType.PROJECT && decision.action() == MaskAction.KEEP) {
+                decision = new MaskDecision(entity.entityId(), MaskAction.HIDE, "hide", null,
+                        "AMBIGUOUS_PROJECT", snapshot.version());
             }
             String transformed = MaskingStrategyRegistry.apply(decision.strategyId(), entity.type(), decision.action(),
                     text.substring(span.from(), span.to()));

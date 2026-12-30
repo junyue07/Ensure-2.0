@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
+import java.util.function.BooleanSupplier;
 import static java.util.concurrent.TimeUnit.*;
 import static com.ensure.engine.masking.SensitiveDetector.Status.*;
 
@@ -18,6 +19,8 @@ public final class AiDispatcher implements ModelDetector, AutoCloseable {
     @FunctionalInterface
     public interface Backend extends AutoCloseable {
         List<Result> infer(List<TextCandidate> items);
+        default List<Result> infer(List<TextCandidate> items, BooleanSupplier expired) { return infer(items); }
+        default Map<String, Long> timings() { return Map.of(); }
         @Override default void close() throws Exception {}
     }
 
@@ -25,7 +28,8 @@ public final class AiDispatcher implements ModelDetector, AutoCloseable {
                         long rejected, long timeouts, long errors, long exceeded, long cancelled, long fallbacks,
                         int queued, int active, int peakQueued, long queueNanos, long inferenceNanos,
                         Map<SensitiveType, Long> entities, Map<ProjectContext.State, Long> disclosures,
-                        Map<Status, Long> outcomes, boolean closeTimeout, boolean released) {}
+                        Map<Status, Long> outcomes, boolean closeTimeout, boolean released,
+                        long overruns, long overrunNanos, Map<String, Long> phases) {}
 
     private final AiConfig config;
     private final Backend backend;
@@ -34,7 +38,8 @@ public final class AiDispatcher implements ModelDetector, AutoCloseable {
             Thread.ofPlatform().name("ensure-ai-timeout").daemon(true).factory());
     private final LongAdder requests = new LongAdder(), texts = new LongAdder(), batches = new LongAdder(),
             empty = new LongAdder(), cancelled = new LongAdder(), fallbacks = new LongAdder(),
-            queueTime = new LongAdder(), inferenceTime = new LongAdder();
+            queueTime = new LongAdder(), inferenceTime = new LongAdder(),
+            overruns = new LongAdder(), overrunTime = new LongAdder();
     private final AtomicInteger peak = new AtomicInteger();
     private final Map<SensitiveType, Long> entities = new ConcurrentHashMap<>();
     private final Map<ProjectContext.State, Long> disclosures = new ConcurrentHashMap<>();
@@ -119,9 +124,16 @@ public final class AiDispatcher implements ModelDetector, AutoCloseable {
             try {
                 List<Result> rows;
                 try {
-                    rows = backend.infer(items);
+                    rows = backend.infer(items, () -> output.isDone() || remaining() <= 0);
                 } finally {
-                    inferenceTime.add(System.nanoTime() - before);
+                    long end = System.nanoTime();
+                    inferenceTime.add(end - before);
+                    // 只统计越过截止时间后，后端仍实际占用工作线程的时长。
+                    long late = end - start - MILLISECONDS.toNanos(config.timeoutMs());
+                    if (late > 0) {
+                        overruns.increment();
+                        overrunTime.add(Math.min(end - before, late));
+                    }
                 }
                 if (output.isDone()) return;
                 if (rows.size() != items.size()) { fail(BATCH_MISMATCH); return; }
@@ -145,6 +157,8 @@ public final class AiDispatcher implements ModelDetector, AutoCloseable {
                         if (e.project() != null) disclosures.merge(e.project().state(), 1L, Long::sum);
                     }
                 }
+            } catch (CancellationException cancelled) {
+                fail(remaining() <= 0 ? TIMEOUT : INFERENCE_FAILED);
             } catch (RuntimeException | LinkageError failure) {
                 fail(INFERENCE_FAILED);
             }
@@ -162,7 +176,7 @@ public final class AiDispatcher implements ModelDetector, AutoCloseable {
                 count(TOO_LONG) + count(LIMIT_EXCEEDED), cancelled.sum(), fallbacks.sum(),
                 workers.getQueue().size(), workers.getActiveCount(), peak.get(), queueTime.sum(),
                 inferenceTime.sum(), Map.copyOf(entities), Map.copyOf(disclosures), Map.copyOf(outcomes),
-                closeTimeout, released);
+                closeTimeout, released, overruns.sum(), overrunTime.sum(), backend.timings());
     }
 
     public synchronized void stopAccepting() {

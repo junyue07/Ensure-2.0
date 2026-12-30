@@ -67,6 +67,41 @@ class ModelPolicyTest {
         assertEquals(HIDDEN,resolve(processor.process("req",ITEMS).join()));
     }
 
+    @Test void publicViewNeedsPriorityAndCannotOverrideDenial() {
+        var view = policy(PUBLIC, KEEP);
+        var replace = new MaskingPolicy("mask", true, 5, List.of(PROJECT), List.of(PUBLIC), List.of("view"),
+                List.of(AccessScene.VIEW), false, REPLACE, "project");
+        var conflict = new MaskingPolicy("tie", true, 1, List.of(PROJECT), List.of(PUBLIC), List.of("view"),
+                List.of(AccessScene.VIEW), false, REPLACE, "project");
+        var deny = new MaskingPolicy("deny", true, 100, List.of(PROJECT), List.of(PUBLIC), List.of(),
+                List.of(AccessScene.VIEW), false, HIDE, "hide");
+        var engine = new MaskingPolicyEngine();
+        java.util.function.Function<List<MaskingPolicy>, MaskDecision> decide = rules -> engine.decide(
+                new MaskingPolicySnapshot(1,true,HIDE,Map.of(),Map.of("/",List.of(PATH)),rules),
+                project(State.DISCLOSED), PUBLIC, FULL);
+        assertEquals(KEEP, decide.apply(List.of(replace, view)).action());
+        assertEquals(HIDE, decide.apply(List.of(view, conflict)).action());
+        assertEquals(HIDE, decide.apply(List.of(view, replace, deny)).action());
+    }
+
+    @Test void oneProjectGrantCannotKeepTwoMentionsEvenWhenBothPredictPublic() {
+        var text = new TextCandidate("id",PATH,"description","星河计划与云帆工程。");
+        var first = project(State.DISCLOSED);
+        var second = new SensitiveEntity("id:ner:1","id",PROJECT,5,9,DetectionSource.NER,first.project());
+        var role = new AtomicReference<>(FULL);
+        var member = new MaskingPolicy("member",true,0,List.of(PROJECT),List.of(CONFIDENTIAL),
+                List.of("view"),List.of(AccessScene.VIEW),true,KEEP,"keep");
+        var policies = new MaskingPolicySnapshot(1,true,HIDE,Map.of(),Map.of("/",List.of(PATH)),
+                List.of(member,policy(PUBLIC,KEEP),policy(CONFIDENTIAL,REPLACE)),FreeTextMode.ENTITY_ONLY,
+                Map.of("/",Map.of(PATH,Source.MODEL_ONLY)));
+        var processor = new PolicyBasedFieldProcessor(() -> policies,(id,r,p) -> role.get(),
+                new RuleSensitiveDetector(), event -> {}, items -> CompletableFuture.completedFuture(
+                        Map.of("id", new Result(Status.COMPLETE,List.of(first,second)))));
+        assertEquals(ProcessingStatus.HIDE, processor.process("one",List.of(text)).join().getFirst().processingStatus());
+        role.set(new AccessContext(true,"record","star",true,false,AccessScene.VIEW,Set.of("view"),true,true,true));
+        assertEquals(ProcessingStatus.HIDE, processor.process("two",List.of(text)).join().getFirst().processingStatus());
+    }
+
     @Test void sameSpanRetainsRestrictionsAndConflictsHideWholeText() {
         var rules = new AtomicReference<SensitiveEntity>();
         var processor = new PolicyBasedFieldProcessor(() -> snapshot(1,FreeTextMode.ENTITY_ONLY),

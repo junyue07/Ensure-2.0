@@ -7,10 +7,13 @@ import com.ensure.inference.*;
 import com.ensure.proxy.config.AiConfig;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 
 /** 仅在显式启用时加载这个类，普通代理包不需要任何原生推理依赖。 */
 public final class OnnxBackend implements AiDispatcher.Backend {
     private final Inference model;
+
+    @Override public Map<String, Long> timings() { return model.timings(); }
 
     public OnnxBackend(AiConfig config) throws Exception {
         model = new Inference(new InferenceConfig(Path.of(config.modelDirectory()), config.intraOpThreads(),
@@ -18,7 +21,11 @@ public final class OnnxBackend implements AiDispatcher.Backend {
     }
 
     @Override public List<Result> infer(List<TextCandidate> items) {
-        var predictions = model.inferBatch(items.stream().map(TextCandidate::originalText).toList());
+        return infer(items, () -> false);
+    }
+
+    @Override public List<Result> infer(List<TextCandidate> items, BooleanSupplier expired) {
+        var predictions = model.inferBatch(items.stream().map(TextCandidate::originalText).toList(), expired);
         if (items.size() != predictions.size()) return List.of();
         var results = new ArrayList<Result>();
         for (int i = 0; i < items.size(); i++) results.add(convert(items.get(i), predictions.get(i)));

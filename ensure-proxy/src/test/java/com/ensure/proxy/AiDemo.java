@@ -53,9 +53,13 @@ public final class AiDemo {
     }
 
     static DisposableServer upstream(int port) {
+        return upstream(port, RESPONSES);
+    }
+
+    static DisposableServer upstream(int port, Map<String, String> fixtures) {
         return HttpServer.create().host(HOST).port(port).handle((req, res) -> {
-            String path = req.path();
-            String body = path.startsWith("demo/") ? RESPONSES.get(path.substring(5)) : null;
+            String path = req.uri().split("\\?", 2)[0];
+            String body = path.startsWith("/demo/") ? fixtures.get(path.substring(6)) : null;
             if (body == null) return res.status(404).send();
             return res.header("Content-Type", "application/json; charset=UTF-8")
                     .header("ETag","\"old\"").header("Digest","old").sendString(Mono.just(body));

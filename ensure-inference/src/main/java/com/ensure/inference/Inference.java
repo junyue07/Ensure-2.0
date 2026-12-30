@@ -5,6 +5,8 @@ import com.ensure.contracts.SensitiveType;
 import com.ensure.inference.InferenceResult.*;
 import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import static com.ensure.inference.InferenceResult.Status.*;
 
@@ -15,6 +17,15 @@ public final class Inference implements AutoCloseable {
     private final BioDecoder decoder;
     private final ReentrantReadWriteLock lifecycle = new ReentrantReadWriteLock(true);
     private boolean closed;
+    private final Map<String, Long> counters = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 固定阶段的累计值，不保留单次输入或预测。 */
+    public Map<String, Long> timings() { return Map.copyOf(counters); }
+
+    private void measure(String stage, long start) {
+        counters.merge(stage, System.nanoTime() - start, Long::sum);
+        counters.merge(stage + "Calls", 1L, Long::sum);
+    }
 
     public Inference(InferenceConfig config) throws IOException, OrtException {
         this.config = Objects.requireNonNull(config);
@@ -37,6 +48,11 @@ public final class Inference implements AutoCloseable {
 
     /** 单条非法或超长独立失败。整批超预算时不返回任何部分识别结果。 */
     public List<InferenceResult> inferBatch(List<String> texts) {
+        return inferBatch(texts, () -> false);
+    }
+
+    /** 仅在本地调用的安全边界取消，已进入的原生调用必须等其返回。 */
+    public List<InferenceResult> inferBatch(List<String> texts, BooleanSupplier expired) {
         if (texts == null) throw new IllegalArgumentException("批次不能为空");
         if (texts.size() > config.maxBatch()) return failed(texts.size(), LIMIT_EXCEEDED);
         if (texts.isEmpty()) return List.of();
@@ -44,7 +60,9 @@ public final class Inference implements AutoCloseable {
         lock.lock();
         try {
             if (closed) return failed(texts.size(), UNAVAILABLE);
-            return process(new ArrayList<>(texts));
+            return process(new ArrayList<>(texts), expired);
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (OrtException | LinkageError e) {
             return failed(texts.size(), NATIVE_ERROR);
         } catch (RuntimeException e) {
@@ -73,7 +91,7 @@ public final class Inference implements AutoCloseable {
 
     private record Target(int row, int entity, Tokens tokens) {}
 
-    private List<InferenceResult> process(List<String> texts) throws OrtException {
+    private List<InferenceResult> process(List<String> texts, BooleanSupplier expired) throws OrtException {
         int size = texts.size();
         var results = new InferenceResult[size];
         var rows = new ArrayList<Integer>();
@@ -81,7 +99,9 @@ public final class Inference implements AutoCloseable {
         for (int i = 0; i < size; i++) {
             var status = validate(texts.get(i));
             if (status == OK) {
+                long start = System.nanoTime();
                 var tokens = ner.encode(texts.get(i));
+                measure("nerTokens", start);
                 if (tokens.ids().length <= 2) {
                     status = INVALID_INPUT;
                 } else if (tokens.ids().length <= InferenceConfig.LENGTH) {
@@ -97,21 +117,32 @@ public final class Inference implements AutoCloseable {
         if (inputs.isEmpty()) return List.of(results);
         int budget = config.maxTokens() - inputs.size() * Tokens.width(inputs);
         if (budget < 0) return failed(size, LIMIT_EXCEEDED);
+        if (expired.getAsBoolean()) throw new CancellationException();
+        long start = System.nanoTime();
         var logits = (float[][][]) ner.run(inputs);
+        measure("ner", start);
+        if (expired.getAsBoolean()) throw new CancellationException();
         var entities = new ArrayList<List<Entity>>(Collections.nCopies(size, null));
         var targets = new ArrayList<Target>();
         for (int i = 0; i < rows.size(); i++) {
             int row = rows.get(i);
             var offsets = inputs.get(i).offsets();
             String text = texts.get(row);
+            start = System.nanoTime();
             var found = decoder.entities(text, decoder.decode(logits[i], offsets), offsets);
+            measure("bio", start);
             entities.set(row, found);
             int first = targets.size();
             for (int j = 0; j < found.size(); j++) {
                 var e = found.get(j);
                 if (e.type() != SensitiveType.PROJECT) continue;
                 if (targets.size() >= config.maxProjects()) return failed(size, LIMIT_EXCEEDED);
-                var marked = context.encode(Context.render(text, e.start(), e.end()));
+                start = System.nanoTime();
+                var input = Context.render(text, e.start(), e.end());
+                measure("render", start);
+                start = System.nanoTime();
+                var marked = context.encode(input);
+                measure("contextTokens", start);
                 Context.verifyMarker(marked.ids());
                 if (marked.ids().length > InferenceConfig.LENGTH) {
                     targets.subList(first, targets.size()).clear();
@@ -124,7 +155,10 @@ public final class Inference implements AutoCloseable {
         if (!targets.isEmpty()) {
             var marked = targets.stream().map(Target::tokens).toList();
             if (marked.size() * Tokens.width(marked) > budget) return failed(size, LIMIT_EXCEEDED);
+            if (expired.getAsBoolean()) throw new CancellationException();
+            start = System.nanoTime();
             var states = (float[][]) context.run(marked);
+            measure("context", start);
             // 用批内原文序号和实体序号回填。重复名称绝不作为关联键。
             for (int i = 0; i < targets.size(); i++) {
                 var t = targets.get(i);

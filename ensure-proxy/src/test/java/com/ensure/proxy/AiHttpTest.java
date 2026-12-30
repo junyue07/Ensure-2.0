@@ -105,6 +105,8 @@ class AiHttpTest extends AiHttpSupport {
         await(() -> app.aiStats().active() == 0);
         assertEquals(0,app.aiStats().successes());
         assertEquals(3,app.aiStats().fallbacks());
+        assertEquals(1,app.aiStats().overruns());
+        assertTrue(app.aiStats().overrunNanos() > 0);
         assertEquals("项目联络员林*已提交材料。",get("person").get("description").asText());
     }
 

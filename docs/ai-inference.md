@@ -35,6 +35,46 @@ foreach ($route in 'student','research','projects','mixed','normal','dual','repe
 
 代理终端显示脱敏审计。按回车查看推理及审计统计，先在代理窗口输入 `q` 回车，再在上游窗口输入 `q` 回车。普通可执行代理入口不注入身份，使用同一配置访问保护路由时默认返回 403。
 
+## 11C.1 上下文策略对照
+
+在仓库根目录运行。模型与分词缓存沿用上面的本机准备步骤。独立入口同时启动两个回环端口，18081 供观察代理响应，19091 只返回虚构原文。输入 `q` 后两者一起关闭。原有 `AiDemo` 及 18080、19090 的示例配置继续可用。
+
+```powershell
+mvn -Pai -pl ensure-proxy -am clean package
+$env:DJL_OFFLINE = 'true'
+$env:RUST_FLAVOR = 'cpu'
+$env:DJL_CACHE_DIR = Join-Path $PWD 'ml/runs/onnx-11c/djl'
+$cp = 'ensure-proxy/target/test-classes;ensure-proxy/target/ensure-proxy-2.0.0-SNAPSHOT.jar'
+java -cp $cp com.ensure.proxy.SemanticDemo
+```
+
+另开 PowerShell 窗口。
+
+```powershell
+foreach ($route in 'semantic','semantic-restricted','semantic-denied','semantic-member','semantic-same','semantic-export','semantic-share','dual') {
+    $route
+    Invoke-RestMethod "http://127.0.0.1:18081/demo/$route" | ConvertTo-Json -Depth 8 -Compress
+}
+```
+
+[演示入口](../ensure-proxy/src/test/java/com/ensure/proxy/SemanticDemo.java)只在测试类路径提供。各路径固定不同的虚构业务场景，不接受请求头、查询参数或模型输出作为授权。成员场景对任何本机演示者可见，不能作为正式认证接口。授权表和响应数组由同一份服务端记录构造，指针仅用于定位，成员资格绑定项目 ID。
+
+原 `AiDemo.READER` 的 `published` 和 `fullAllowed` 均为 false。原策略的 `view-project` 对 PUBLIC 和 CONFIDENTIAL 都执行 REPLACE。因此 `research` 即使预测为 DISCLOSED 也会替换，`projects` 四条也都替换。`normal` 推理成功但无实体，按强制保护字段的空结果规则隐藏。该情况独立于推理失败。
+
+[新策略](../config/masking-semantic.example.json)显式启用 ENTITY_ONLY 和 HYBRID。业务方预先允许单项目记录展示，读者具有 `education.read`，且允许明文时，PUBLIC 的 `public-view` 优先于 `view-project`。模型对非 DISCLOSED 的项目触发第二次 CONFIDENTIAL 策略判断。明确成员有 `project.read`，其项目在两个等级均允许查看。显式 HIDE 优先，同级策略冲突隐藏。分数不授予权限。
+
+| /demo/ 下的接口 | 服务端设置 | 观察点 |
+|---|---|---|
+| semantic | 四条均具展示资格，普通读者 | 依次为 DISCLOSED、UNDISCLOSED、PLANNED、UNKNOWN，仅星河计划保留 |
+| semantic-restricted | 同一条星河消息，业务未确认公开 | 即使模型判断已公开也替换 |
+| semantic-denied | 记录可读，缺少项目查看权限 | 模型完成后仍隐藏字段。若字段本身禁止读取，会在推理前隐藏 |
+| semantic-member | 额外授权云帆工程成员 | 云帆工程可见，远舟工程仍替换 |
+| semantic-same | 星河计划两种上下文 | 比较已公开陈述与不确定表述 |
+| semantic-export、semantic-share | 同一成员导出或外部分享 | 四条描述均隐藏 |
+| dual | 多项目字段不提供展示或成员资格 | 首项实际误判 PLANNED，两个名称均替换 |
+
+现有授权只到记录和字段。不能把一个项目的资格推广到另一项。演示只对可信的单项目记录提供资格。引擎在自由文本中识别到多处项目、且字段有公开或成员属性时，若有项目将被保留，则整字段隐藏。重复提及同名项目也按此保守处理。识别可能漏项，业务方不能仅根据检出次数判定内容属于单一项目。
+
 ## 配置和边界
 
 - 默认构建的代理 JAR 不含 ORT、DJL 或模型。未指定 `ai.path` 时关闭 AI，也可显式指定 [ai.json](../config/ai.json)。关闭时不创建推理线程、会话或分词器，不读取模型清单。构建仍需解析编译和测试依赖。
@@ -45,6 +85,66 @@ foreach ($route in 'student','research','projects','mixed','normal','dual','repe
 - STRICT 默认整段隐藏。演示显式使用 ENTITY_ONLY，未命中仍隐藏整段，命中时未识别片段可能残留。模型可能误判或漏检，例如双项目演示首个项目实际被预测为 PLANNED。此模式仅用于演示识别区间，不适合直接用于敏感业务。
 - 同一响应只提交一次，超出预算不拆批。排队和执行共享 500 ms 截止时间，队满立即拒绝。模型批次失败时隐藏本批所有模型字段，独立规则字段仍正常决策。JSON 结构错误或外层响应超时仍返回原有受控错误。客户端取消移除排队任务。已进入原生库的调用保留工作槽，返回后丢弃过期结果。关闭先停止接收、清理排队任务，再排空 HTTP；工作池另等最多 5 秒，超时记录异常，由最后退出的任务负责释放会话。
 - `ProxyApplication.aiStats()` 关闭 AI 时返回 null。requests 为提交次数，texts 为提交字段数，batches 为实际开始推理的批次，successes 含空实体成功，emptyTexts 按字段计。outcomes 按批次区分状态，取消另计。fallbacks 统计失败批次和合并冲突字段，不含正常空实体带来的策略隐藏。queueNanos 和 inferenceNanos 为已开始任务累计排队时间和实际计算时间，后者包括超时后仍在执行的部分。实体及公开状态只按成功结果计数。
+
+## 11C.1 线程与截止时间实验
+
+原 11C 的 D 组保留在文末。原测试四记录并发 1、4 分别为 11.39、14.89 有效请求/秒，并发 8 时 95/104 次超时。本次重新测量原配置，独立列出结果，避免混用不同时段数据。
+
+- [完整逐组数据](ai-http-11c1.csv)使用相同的冻结 CPU 模型、`AiDemo` 原始样本、原策略及本机 HTTP 客户端。每个线程和预算组合各轮使用独立 JVM，代理、上游与客户端同进程，复用两个模型会话。固定队列 16、批上限 8、算子间线程 1。每个路由和并发先串行预热 8 次，预热隐藏另列。每组结束等在途推理与队列排空。
+- `scan` 第 1 轮为只增加计时的 500 ms 原实现。每格 104 次。按四记录并发 8 正常次数选出 1×4 和 4×2。之后加入过期检查。已开始的原生调用仍等其安全返回，在 NER 前后和分类前检查取消及截止时间，过期不启动下一张图，整个批次继续按失败策略处理。
+- `budget` 用两个候选遍历三个时限，每格 32 次。短轮的 P99 即最大值。`final` 采用 1000 ms，每个候选独立运行三轮，每格每轮 104 次。`scan` 第 4 轮为加入过期检查后的补充对照。运行时机器负载和功耗未锁定，短轮与长轮不能直接当作单因素加速实验。
+- 正常数按最终 HTTP 200 正文与正常预热结果一致计。另核对逐字段隐藏结果和推理成功、超时、拒绝统计。吞吐为正常数除以计时请求墙钟秒数，HTTP 百分位包含回退。阶段耗时按实际开始计算的批次取平均，排队中即超时的请求只进入 HTTP 统计。CPU 核数为 JVM 进程 CPU 时间除以含排空的墙钟时间。峰值为 Windows 进程 PeakWorkingSet64，按 JVM 记录，各行共享同次进程峰值。
+- `phase` 行从 CSV 的 jobs 列开始，依次记录批次、平均排队和后端耗时、HTTP 均值、CPU 核数、越期批次和越期总毫秒数，以及各阶段耗时和调用次数。NER 和分类包含张量转换与结果读取，分词各计一次，render 单列。统计只保留固定计数器，不缓存原文或预测。
+
+### 结果与边界
+
+共 129 组、9528 次计时请求，正常 7846 次，超时隐藏 1682 次，拒绝和其他异常均为 0。此总数包含故意施压的短时限配置。以下为四记录结果，线程记作工作线程数 × 算子内线程数。
+
+- 原实现 2×4、500 ms 重测，并发 1、4、8 分别完成 104、2、2 次，各 104 次。并发 8 的 P50/P95/P99 为 515.20/520.11/532.94 ms，有效吞吐 0.30 次/秒。44 批开始计算，60 批未开始就超时。已开始批次平均排队 350.56 ms，计算 309.42 ms。42 批越期占用合计 7401.87 工作线程毫秒。排队消耗大部分预算，计算本身也明显受并发影响。
+- 每批 NER 与分类各运行一次，每阶段分词各四次。两张图分别平均 157.22 和 150.83 ms。两次分词合计约 1.02 ms，BIO 约 0.04 ms，标记构造约 0.01 ms。两套会话仅在后端构造时打开。没有发现逐记录推理、重复创建会话或同一阶段重复分词。
+- 首轮并发 8，1×4、1×6、2×2、2×3、2×4、4×2 的正常数依次为 17、2、0、2、2、9。2×4 从单并发到并发 8，平均计算由 206.18 增至 309.42 ms，进程 CPU 等效核数从 4.51 增至 5.63。并行执行有竞争迹象，无法仅凭进程 CPU 时间断定整机 CPU 饱和或定位调度、频率和内存带宽各自的影响。
+- 加入过期检查后，32 次短测并发 8 在 500、750、1000 ms 三档，1×4 正常 2、25、32 次，4×2 正常 0、13、32 次。追加同为 500 ms 的 104 次对照，2×4 和 4×2 正常 47、98 次，平均排队 369.0、218.5 ms，P95 为 523.99、504.29 ms。2×4 改为 1000 ms 也有一次 104/104 正常。时限增加提供了等待余量，不能据此认定模型计算提速。
+
+1000 ms 长测每格独立运行三轮，每轮 104 次。分位数列为三轮各自分位数的范围，单位 ms。
+
+| 线程 | 并发 | 三轮正常数 | 三轮有效请求/秒 | P50 | P95 | P99 |
+|---|---:|---|---|---|---|---|
+| 1×4 | 1 | 104 / 104 / 104 | 10.77 / 11.10 / 4.92 | 89.57–202.20 | 95.77–210.45 | 99.97–220.48 |
+| 1×4 | 4 | 104 / 104 / 104 | 11.20 / 11.24 / 4.99 | 350.79–798.52 | 369.46–826.52 | 380.54–833.13 |
+| 1×4 | 8 | 104 / 104 / 9 | 11.03 / 10.75 / 0.69 | 719.85–1008.54 | 764.48–1016.87 | 769.57–1017.70 |
+| 4×2 | 1 | 104 / 104 / 104 | 7.16 / 7.08 / 2.36 | 138.44–401.90 | 144.32–519.87 | 150.69–623.73 |
+| 4×2 | 4 | 104 / 104 / 104 | 16.66 / 16.97 / 7.10 | 236.22–561.04 | 255.42–653.01 | 277.30–785.27 |
+| 4×2 | 8 | 104 / 104 / 21 | 16.68 / 17.55 / 1.59 | 453.26–1011.58 | 499.83–1016.50 | 509.71–1017.03 |
+
+[语义演示](../config/proxy-semantic.example.properties)使用 [4×2、1000 ms](../config/ai-tuned.example.json)，原演示仍用 2×4、500 ms。4×2 的并发 4 吞吐和并发 8 完成率较好，单并发延迟更高。三轮峰值工作集最高 1782.96 MiB。单项目和双项目各并发均正常。四记录并发 8 三轮合计 83/312 超时，集中在第三轮。该轮计算均值 501.86 ms，排队均值 557.22 ms，104 次 NER 后只启动 95 次分类，已过期的 9 批未继续执行分类。前两轮计算均值为 236.73 和 225.38 ms。建议本机四记录演示并发控制在 4 以内。并发 8 无稳定完成保证。
+
+### 重跑本地对照
+
+先按上文构建 AI 包并设置离线环境。在仓库根目录执行下列命令。当前代码包含过期检查，可复跑现行实现。首轮原始计时结果见 CSV。
+
+```powershell
+Push-Location ensure-proxy
+try {
+    $cp = 'target/test-classes;target/ensure-proxy-2.0.0-SNAPSHOT.jar'
+    function Invoke-LocalAiBenchmark($mode, $workers, $intra, $ms, $count) {
+        java "-Dorg.slf4j.simpleLogger.log.com.ensure.proxy=warn" "-Dbench.count=$count" -cp $cp com.ensure.proxy.AiHttpBenchmark ai $mode $workers $intra $ms
+        if ($LASTEXITCODE) { throw '基准中断' }
+    }
+    foreach ($pair in '1 4','1 6','2 2','2 3','2 4','4 2') {
+        $w,$i = $pair.Split(' ')
+        Invoke-LocalAiBenchmark scan $w $i 500 104
+    }
+    foreach ($ms in 500,750,1000) {
+        Invoke-LocalAiBenchmark budget 1 4 $ms 32
+        Invoke-LocalAiBenchmark budget 4 2 $ms 32
+    }
+    foreach ($round in 1..3) {
+        Invoke-LocalAiBenchmark final 4 2 1000 104
+        Invoke-LocalAiBenchmark final 1 4 1000 104
+    }
+    Invoke-LocalAiBenchmark scan 2 4 1000 104
+} finally { Pop-Location }
+```
 
 ## 构建与初测复现
 

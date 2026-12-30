@@ -11,9 +11,20 @@ import java.util.concurrent.locks.LockSupport;
 public final class TestConfigFiles {
     private TestConfigFiles() {}
 
+    public static AiConfig ai(String name) throws IOException {
+        var c = JsonRuleLoader.ai(Path.of("../config", name));
+        return new AiConfig(c.enabled(), Path.of("..").resolve(c.modelDirectory()).toString(),
+                c.workerThreads(), c.queueCapacity(), c.maxBatchSize(), c.timeoutMs(),
+                c.intraOpThreads(), c.interOpThreads(), c.maxProjects(), c.maxTokens());
+    }
+
     public static ResponsePolicy demoResponse() throws IOException {
+        return demoResponse("proxy-ai.example.properties");
+    }
+
+    public static ResponsePolicy demoResponse(String file) throws IOException {
         var props = new java.util.Properties();
-        try (var reader = Files.newBufferedReader(Path.of("../config/proxy-ai.example.properties"))) {
+        try (var reader = Files.newBufferedReader(Path.of("../config", file))) {
             props.load(reader);
         }
         return ResponsePolicy.load(props);

@@ -1,0 +1,12 @@
+{
+  "enabled": true,
+  "modelDirectory": "./models",
+  "workerThreads": 4,
+  "queueCapacity": 16,
+  "maxBatchSize": 8,
+  "timeoutMs": 1000,
+  "intraOpThreads": 2,
+  "interOpThreads": 1,
+  "maxProjects": 32,
+  "maxTokens": 5120
+}
