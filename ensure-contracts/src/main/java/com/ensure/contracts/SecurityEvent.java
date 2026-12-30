@@ -14,7 +14,8 @@ public record SecurityEvent(UUID eventId, String requestId, String ruleId, RuleT
     }
 
     public record Masking(SensitiveType sensitiveType, SensitivityLevel sensitivityLevel, int entityCount,
-                          MaskAction maskAction, String policyId, DetectionSource detectionSource) {}
+                          MaskAction maskAction, String policyId, DetectionSource detectionSource,
+                          ProjectContext.State disclosure, String detectionStatus) {}
 
     public SecurityEvent(UUID eventId, String requestId, String ruleId, RuleType ruleType, RiskLevel riskLevel,
                          SecurityAction action, Instant timestamp, long policyVersion, Type eventType,

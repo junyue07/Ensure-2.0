@@ -16,12 +16,19 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
     private final Supplier<MaskingPolicySnapshot> snapshots;
     private final AuthorizationContextProvider authorization;
     private final SensitiveDetector detector;
+    private final ModelDetector model;
     private final SensitivityClassifier classifier = new SensitivityClassifier();
     private final MaskingPolicyEngine engine = new MaskingPolicyEngine();
     private final MaskingAudit audit;
 
     public PolicyBasedFieldProcessor(Supplier<MaskingPolicySnapshot> snapshots, AuthorizationContextProvider authorization,
                                      SensitiveDetector detector, SecurityEventPublisher publisher) {
+        this(snapshots, authorization, detector, publisher, null);
+    }
+
+    public PolicyBasedFieldProcessor(Supplier<MaskingPolicySnapshot> snapshots, AuthorizationContextProvider authorization,
+                                     SensitiveDetector detector, SecurityEventPublisher publisher, ModelDetector model) {
+        this.model = model;
         this.snapshots = Objects.requireNonNull(snapshots);
         this.authorization = Objects.requireNonNull(authorization);
         this.detector = Objects.requireNonNull(detector);
@@ -73,24 +80,80 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
             inputs.add(new SensitiveDetector.Input(item, declared));
         }
         if (inputs.isEmpty()) return CompletableFuture.completedFuture(List.copyOf(results));
-        Map<String, SensitiveDetector.Result> detections;
+        var rules = new ArrayList<SensitiveDetector.Input>();
+        var targets = new ArrayList<TextCandidate>();
+        for (var input : inputs) {
+            var source = snapshot.source(route, input.item().configuredPath());
+            if (source != MaskingPolicySnapshot.Source.MODEL_ONLY) rules.add(input);
+            if (source != MaskingPolicySnapshot.Source.RULE_ONLY) targets.add(input.item());
+        }
+        var detections = new HashMap<String, SensitiveDetector.Result>();
         try {
-            detections = Map.copyOf(detector.detectBatch(List.copyOf(inputs)));
-            if (!detections.keySet().equals(contexts.keySet())) throw new IllegalArgumentException("识别批次异常");
+            if (!rules.isEmpty()) detections.putAll(Map.copyOf(detector.detectBatch(List.copyOf(rules))));
+            if (detections.size() != rules.size()
+                    || rules.stream().anyMatch(i -> !detections.containsKey(i.item().itemId()))) {
+                throw new IllegalArgumentException("识别批次异常");
+            }
         } catch (RuntimeException failed) {
             audit.emit(batch, MASKING_FAILED, null, null, null);
             return CompletableFuture.completedFuture(items.stream().map(PolicyBasedFieldProcessor::hidden).toList());
         }
+        if (targets.isEmpty()) {
+            return CompletableFuture.completedFuture(finish(batch, snapshot, contexts, inputs, detections, results, Set.of()));
+        }
+        // thenApply 不会向上游传播取消。显式转发客户端断连和外层响应超时。
+        var output = new CompletableFuture<List<FieldProcessingResult>>();
+        try {
+            var pending = model.submit(List.copyOf(targets));
+            output.whenComplete((v, error) -> {
+                if (output.isCancelled()) pending.cancel(false);
+            });
+            pending.whenComplete((predictions, error) -> {
+                if (output.isDone()) return;
+                try {
+                    if (error != null || predictions.size() != targets.size()) {
+                        throw new IllegalArgumentException("模型批次异常");
+                    }
+                    for (var item : targets) {
+                        String id = item.itemId();
+                        detections.merge(id, predictions.get(id), PolicyBasedFieldProcessor::combine);
+                    }
+                    output.complete(finish(batch, snapshot, contexts, inputs, detections, results, predictions.keySet()));
+                } catch (RuntimeException invalid) {
+                    output.completeExceptionally(new IllegalStateException("模型批次处理失败"));
+                }
+            });
+        } catch (RuntimeException unavailable) {
+            output.completeExceptionally(new IllegalStateException("模型不可用"));
+        }
+        return output;
+    }
+
+    /** 保留规则和模型的所有保护要求，相同区间由 EntityRanges 去重，冲突时整字段隐藏。 */
+    private static SensitiveDetector.Result combine(SensitiveDetector.Result rules, SensitiveDetector.Result model) {
+        if (!model.complete()) return model;
+        if (!rules.complete()) return rules;
+        var all = new ArrayList<>(rules.entities());
+        all.addAll(model.entities());
+        return new SensitiveDetector.Result(SensitiveDetector.Status.COMPLETE, all);
+    }
+
+    private List<FieldProcessingResult> finish(MaskingAudit.Batch batch, MaskingPolicySnapshot snapshot,
+            Map<String, AccessContext> contexts, List<SensitiveDetector.Input> inputs,
+            Map<String, SensitiveDetector.Result> detections, List<FieldProcessingResult> results, Set<String> modelIds) {
         for (var input : inputs) {
             var item = input.item();
+            var detection = detections.get(item.itemId());
             try {
-                results.add(processField(batch, snapshot, input, contexts.get(item.itemId()), detections.get(item.itemId())));
+                results.add(processField(batch, snapshot, input, contexts.get(item.itemId()), detection));
             } catch (RuntimeException invalid) {
-                audit.emit(batch, MASKING_FAILED, null, null, null);
+                if (modelIds.contains(item.itemId()) && detection.complete()) model.conflict();
+                audit.emit(batch, MASKING_FAILED, null, null, null, detection.complete()
+                        ? SensitiveDetector.Status.INVALID_ENTITY : detection.status());
                 results.add(hidden(item));
             }
         }
-        return CompletableFuture.completedFuture(List.copyOf(results));
+        return List.copyOf(results);
     }
 
     private AccessContext access(String requestId, String route, String pointer) {
@@ -112,14 +175,15 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
         if (input.declaredType() == null && snapshot.freeTextMode() == MaskingPolicySnapshot.FreeTextMode.STRICT) {
             for (var span : spans) {
                 var entity = span.entity();
-                audit.emit(batch, SENSITIVE_DETECTED, entity, classifier.classify(entity.type(), access), null);
+                audit.emit(batch, SENSITIVE_DETECTED, entity, classifier.classify(entity.type(), access), null,
+                        detection.status());
             }
-            audit.emit(batch, DATA_MASKED, null, null, null);
+            audit.emit(batch, DATA_MASKED, null, null, null, detection.status());
             return hidden(item);
         }
         if (spans.isEmpty()) {
             // 所有传入的指针都是强制保护字段。未检出与识别异常分开审计，均不放回原文。
-            audit.emit(batch, DATA_MASKED, null, null, null);
+            audit.emit(batch, DATA_MASKED, null, null, null, detection.status());
             return hidden(item);
         }
         var output = new StringBuilder(text.length());
@@ -130,13 +194,22 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
             var entity = span.entity();
             var level = classifier.classify(entity.type(), access);
             var decision = engine.decide(snapshot, entity, level, access);
+            // 公开必须由业务方确认。模型只能收紧，不能把默认隐藏或规则替换提升为明文。
+            if (level == SensitivityLevel.PUBLIC && entity.project() != null
+                    && entity.project().state() != ProjectContext.State.DISCLOSED) {
+                var restricted = engine.decide(snapshot, entity, SensitivityLevel.CONFIDENTIAL, access);
+                if (restricted.action() == MaskAction.HIDE || decision.action() == MaskAction.KEEP) {
+                    decision = restricted;
+                    level = SensitivityLevel.CONFIDENTIAL;
+                }
+            }
             String transformed = MaskingStrategyRegistry.apply(decision.strategyId(), entity.type(), decision.action(),
                     text.substring(span.from(), span.to()));
             if (decision.action() != MaskAction.HIDE && transformed.equals(FieldResults.HIDDEN)) {
                 decision = new MaskDecision(entity.entityId(), MaskAction.HIDE, "hide", decision.policyId(),
                         "INVALID_FORMAT", snapshot.version());
             }
-            audit.emit(batch, SENSITIVE_DETECTED, entity, level, decision);
+            audit.emit(batch, SENSITIVE_DETECTED, entity, level, decision, detection.status());
             // 显式拒绝和未匹配都覆盖整个字段，不能留下尚未识别的上下文片段。
             if (decision.action() == MaskAction.HIDE) hideField = true;
             output.append(text, cursor, span.from()).append(transformed);

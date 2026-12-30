@@ -26,6 +26,7 @@ public final class RuleReloadService implements AutoCloseable {
     private final WatchedFile rules;
     private final WatchedFile masking;
     private final AtomicReference<MaskingPolicySnapshot> currentMask = new AtomicReference<>();
+    private final boolean aiEnabled;
 
     public RuleReloadService(RuleFileConfig config) throws IOException {
         this(config, null, ResponsePolicy.OFF);
@@ -33,6 +34,12 @@ public final class RuleReloadService implements AutoCloseable {
 
     /** 两个文件独立校验和发布，共用原有的单线程轮询。启动前必须同时通过校验。 */
     public RuleReloadService(RuleFileConfig config, Path maskingPath, ResponsePolicy response) throws IOException {
+        this(config, maskingPath, response, false);
+    }
+
+    public RuleReloadService(RuleFileConfig config, Path maskingPath, ResponsePolicy response, boolean aiEnabled)
+            throws IOException {
+        this.aiEnabled = aiEnabled;
         final RuleRepository repository;
         try {
             byte[] initial = JsonRuleLoader.read(config.path());
@@ -75,6 +82,18 @@ public final class RuleReloadService implements AutoCloseable {
     private Loaded publishMask(byte[] candidate, ResponsePolicy response) throws IOException {
         var next = JsonRuleLoader.parseMasking(candidate, response);
         var old = currentMask.get();
+        for (var route : next.textPaths().entrySet()) {
+            for (var path : route.getValue()) {
+                var source = next.source(route.getKey(), path);
+                if (!aiEnabled && source != MaskingPolicySnapshot.Source.RULE_ONLY) {
+                    throw new IOException("配置了模型字段但未开启 AI");
+                }
+                if (old != null && source != old.source(route.getKey(), path)
+                        && source != MaskingPolicySnapshot.Source.HYBRID) {
+                    throw new IOException("热更新不得移除已有识别来源");
+                }
+            }
+        }
         if (old != null && next.version() <= old.version()) throw new IllegalArgumentException("脱敏版本必须递增");
         // 路径集合已与启动配置逐项核对。还要禁止热更新移除类型约束或把整字段改为自由文本。
         if (old != null && !old.fields().equals(next.fields())) {

@@ -54,11 +54,21 @@ final class JsonRuleLoader {
         }
     }
 
+    static AiConfig ai(Path file) throws IOException {
+        try {
+            var json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(read(file))).toString();
+            return java.util.Objects.requireNonNull(MAPPER.readValue(json, AiConfig.class));
+        } catch (IOException | RuntimeException invalid) {
+            throw new IOException("AI 配置无效，请检查 ai.path 和推理容量参数", invalid);
+        }
+    }
+
     /** 脱敏策略和 WAF 共用严格的 UTF-8 JSON 解析器，但使用各自的版本和业务校验。 */
     static MaskingPolicySnapshot parseMasking(byte[] bytes, ResponsePolicy response) throws IOException {
         String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
         if (!(MAPPER.readTree(json) instanceof ObjectNode root)) throw new IOException("缺少脱敏配置");
         if (!root.has("freeTextMode")) root.put("freeTextMode", "STRICT");
+        if (!root.has("sources")) root.putObject("sources");
         var policy = MAPPER.treeToValue(root, MaskingPolicySnapshot.class);
         if (policy == null || !response.routes().keySet().containsAll(policy.fields().keySet())
                 || !response.routes().keySet().containsAll(policy.textPaths().keySet())) {

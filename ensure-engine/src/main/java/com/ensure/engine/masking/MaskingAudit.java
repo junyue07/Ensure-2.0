@@ -24,9 +24,16 @@ final class MaskingAudit {
 
     void emit(Batch batch, SecurityEvent.Type eventType, SensitiveEntity entity, SensitivityLevel level,
               MaskDecision decision) {
+        emit(batch, eventType, entity, level, decision, null);
+    }
+
+    void emit(Batch batch, SecurityEvent.Type eventType, SensitiveEntity entity, SensitivityLevel level,
+              MaskDecision decision, SensitiveDetector.Status status) {
         var metadata = new SecurityEvent.Masking(entity == null ? null : entity.type(), level, entity == null ? 0 : 1,
                 decision == null ? MaskAction.HIDE : decision.action(), decision == null ? null : decision.policyId(),
-                entity == null ? null : entity.detectionSource());
+                entity == null ? null : entity.detectionSource(),
+                entity == null || entity.project() == null ? null : entity.project().state(),
+                status == null ? null : status.name());
         var action = eventType == DATA_ACCESS_DENIED ? SecurityAction.BLOCK : SecurityAction.ALERT;
         try {
             publisher.publish(new SecurityEvent(UUID.randomUUID(), batch.requestId(), null, null, RiskLevel.MEDIUM,

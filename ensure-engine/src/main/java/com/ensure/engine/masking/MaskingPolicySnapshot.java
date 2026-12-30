@@ -8,8 +8,16 @@ import java.util.*;
 public record MaskingPolicySnapshot(long version, boolean enabled, MaskAction defaultAction,
                                     Map<String, Map<String, SensitiveType>> fields,
                                     Map<String, List<String>> textPaths,
-                                    List<MaskingPolicy> policies, FreeTextMode freeTextMode) {
+                                    List<MaskingPolicy> policies, FreeTextMode freeTextMode,
+                                    Map<String, Map<String, Source>> sources) {
     public enum FreeTextMode { STRICT, ENTITY_ONLY }
+    public enum Source { RULE_ONLY, MODEL_ONLY, HYBRID }
+
+    public MaskingPolicySnapshot(long version, boolean enabled, MaskAction defaultAction,
+                                 Map<String, Map<String, SensitiveType>> fields,
+                                 Map<String, List<String>> textPaths, List<MaskingPolicy> policies, FreeTextMode mode) {
+        this(version, enabled, defaultAction, fields, textPaths, policies, mode, Map.of());
+    }
 
     public MaskingPolicySnapshot(long version, boolean enabled, MaskAction defaultAction,
                                  Map<String, Map<String, SensitiveType>> fields,
@@ -43,6 +51,14 @@ public record MaskingPolicySnapshot(long version, boolean enabled, MaskAction de
             texts.put(route, List.copyOf(paths));
         });
         textPaths = Map.copyOf(texts);
+        var checked = new HashMap<String, Map<String, Source>>();
+        sources.forEach((route, entries) -> {
+            if (entries.isEmpty() || !texts.getOrDefault(route, List.of()).containsAll(entries.keySet())) {
+                throw new IllegalArgumentException("识别来源只能绑定已配置的自由文本路径");
+            }
+            checked.put(route, Map.copyOf(entries));
+        });
+        sources = Map.copyOf(checked);
         if (policies.stream().map(MaskingPolicy::policyId).distinct().count() != policies.size()) {
             throw new IllegalArgumentException("脱敏策略 ID 重复");
         }
@@ -52,5 +68,9 @@ public record MaskingPolicySnapshot(long version, boolean enabled, MaskAction de
 
     public SensitiveType declaredType(String route, String path) {
         return fields.getOrDefault(route, Map.of()).get(path);
+    }
+
+    public Source source(String route, String path) {
+        return sources.getOrDefault(route, Map.of()).getOrDefault(path, Source.RULE_ONLY);
     }
 }

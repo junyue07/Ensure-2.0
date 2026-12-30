@@ -1,6 +1,6 @@
 # Ensure-WAF 2.0 架构
 
-## 阶段 11B 已实现的 Maven 依赖
+## 阶段 11C 已实现的 Maven 依赖
 
 箭头由使用方指向直接依赖。图中省略父 POM 和测试依赖。admin 和 proxy 分别有独立入口，contracts 定义纯 Java 契约，engine 为进程内安全库。
 
@@ -19,9 +19,12 @@ flowchart LR
     I --> O[ONNX Runtime CPU]
     I --> T[DJL Tokenizers]
     I --> D[JNA]
+    P -. AI 构建运行时 .-> I
 ```
 
-[推理模块](../ensure-inference/README.md) 可独立运行。它同步返回码点区间与公开状态，不持有请求上下文，不执行授权。代理和引擎均未依赖它。
+[推理模块](../ensure-inference/README.md) 可独立运行。它同步返回码点区间与公开状态，不持有请求上下文，不执行授权。代理默认仅编译与测试使用推理依赖，AI 包按需装配。安全引擎仅依赖契约。
+
+11C 复用 JsonResponseFilter 和 PolicyBasedFieldProcessor。授权通过后按单份快照拆分规则与模型输入，模型工作线程异步返回按候选 ID 关联的实体。再由原策略引擎合并、授权和脱敏，最后重建 JSON。[运行细节和失败保护](ai-inference.md)。
 
 ## 已实现的代理处理流程
 
@@ -78,7 +81,7 @@ RuleRepository 通过一个原子引用发布规则快照与 TrafficControl。�
 
 ## 总体架构计划
 
-下图是目标运行关系。代理已在进程内调用安全引擎。管理端未与代理联通，审计存储和模型尚未接入。
+下图是目标运行关系。代理已在进程内调用安全引擎及可选模型。管理端未与代理联通，审计存储尚未接入。
 
 ```mermaid
 flowchart LR

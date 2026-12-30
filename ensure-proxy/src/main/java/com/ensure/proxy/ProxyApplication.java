@@ -5,6 +5,8 @@ import com.ensure.engine.masking.AuthorizationContextProvider;
 import com.ensure.engine.masking.PolicyBasedFieldProcessor;
 import com.ensure.engine.masking.RuleSensitiveDetector;
 import com.ensure.proxy.audit.AsyncAuditPublisher;
+import com.ensure.proxy.ai.AiDispatcher;
+import com.ensure.proxy.ai.OnnxBackend;
 import com.ensure.proxy.filter.JsonResponseFilter;
 import com.ensure.proxy.filter.ResponseFilter;
 import com.ensure.proxy.config.ProxyConfig;
@@ -27,6 +29,7 @@ public final class ProxyApplication implements AutoCloseable {
     private final Scheduler workers;
     private final WafRequestFilterAdapter adapter;
     private final ReverseProxyServer server;
+    private final AiDispatcher ai;
     private boolean closed;
 
     public ProxyApplication(ProxyConfig config) throws IOException {
@@ -46,21 +49,46 @@ public final class ProxyApplication implements AutoCloseable {
 
     private ProxyApplication(ProxyConfig config, FieldProcessor processor, AuthorizationContextProvider provider)
             throws IOException {
-        rules = new RuleReloadService(config.rules(), config.maskingPath(), config.responsePolicy());
+        this(config, processor, provider, null);
+    }
+
+    ProxyApplication(ProxyConfig config, FieldProcessor processor, AuthorizationContextProvider provider,
+                     AiDispatcher.Backend testBackend) throws IOException {
+        rules = new RuleReloadService(config.rules(), config.maskingPath(), config.responsePolicy(), config.ai().enabled());
+        try {
+            ai = config.ai().enabled() ? openAi(config, testBackend) : null;
+        } catch (IOException failure) {
+            rules.close();
+            throw failure;
+        }
         audit = new AsyncAuditPublisher(config.auditQueueCapacity(), event -> LOG.info("securityEvent={}", event));
         workers = Schedulers.newBoundedElastic(4, 32, "waf");
         try {
             adapter = new WafRequestFilterAdapter(rules.chain(), audit, workers);
             workers.schedulePeriodically(adapter::cleanup, 1, 1, TimeUnit.SECONDS);
             if (config.maskingPath() != null) {
-                processor = new PolicyBasedFieldProcessor(rules::maskingSnapshot, provider, new RuleSensitiveDetector(), audit);
+                processor = new PolicyBasedFieldProcessor(rules::maskingSnapshot, provider, new RuleSensitiveDetector(), audit, ai);
             }
             List<ResponseFilter> responses = config.responsePolicy().enabled()
                     ? List.of(new JsonResponseFilter(config, processor, workers)) : List.of();
             server = new ReverseProxyServer(config, List.of(adapter), responses);
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | Error failure) {
             closeServices();
             throw failure;
+        }
+    }
+
+    private static AiDispatcher openAi(ProxyConfig config, AiDispatcher.Backend supplied) throws IOException {
+        if (Schedulers.isInNonBlockingThread()) throw new IOException("禁止在非阻塞线程加载模型");
+        try {
+            var backend = supplied == null ? new OnnxBackend(config.ai()) : supplied;
+            try {
+                return new AiDispatcher(config.ai(), backend);
+            } catch (RuntimeException | Error failed) {
+                try (backend) { throw failed; }
+            }
+        } catch (Exception | LinkageError failure) {
+            throw new IOException("AI 初始化失败，请检查 -Pai 构建、模型目录、部署清单和原生依赖", failure);
         }
     }
 
@@ -81,6 +109,7 @@ public final class ProxyApplication implements AutoCloseable {
     public int port() { return server.port(); }
     public WafRequestFilterAdapter.Stats stats() { return adapter.stats(); }
     public AsyncAuditPublisher.Stats auditStats() { return audit.stats(); }
+    public AiDispatcher.Stats aiStats() { return ai == null ? null : ai.stats(); }
     public RuleReloadService.Status maskingStatus() { return rules.maskingStatus(); }
     public boolean unban(String clientIp) { return adapter.unban(clientIp); }
 
@@ -90,6 +119,7 @@ public final class ProxyApplication implements AutoCloseable {
         if (closed) return;
         closed = true;
         try {
+            if (ai != null) ai.stopAccepting();
             server.close();
         } finally {
             closeServices();
@@ -99,6 +129,10 @@ public final class ProxyApplication implements AutoCloseable {
 
     private void closeServices() {
         rules.close();
+        if (ai != null) {
+            ai.close();
+            LOG.info("AI 统计 {}", ai.stats());
+        }
         workers.dispose();
         audit.close();
     }

@@ -28,7 +28,16 @@ record EntityRanges(SensitiveEntity entity, int from, int to) {
             if (entity.start() < cursor) {
                 var previous = spans.getLast().entity();
                 if (entity.start() == previous.start() && entity.end() == previous.end()
-                        && entity.type() == previous.type()) continue;
+                        && entity.type() == previous.type()) {
+                    // 重复提及只处理一次。保留模型的限制信息，两份信息矛盾时不能任选其一。
+                    if (entity.project() != null && previous.project() != null
+                            && !entity.project().equals(previous.project())) throw new IllegalArgumentException("状态冲突");
+                    if (entity.project() != null && previous.project() == null) {
+                        var old = spans.removeLast();
+                        spans.add(new EntityRanges(entity, old.from(), old.to()));
+                    }
+                    continue;
+                }
                 throw new IllegalArgumentException("实体区间冲突");
             }
             int from = text.offsetByCodePoints(chars, entity.start() - cursor);

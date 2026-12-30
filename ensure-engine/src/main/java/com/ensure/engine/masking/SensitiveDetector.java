@@ -29,7 +29,10 @@ public interface SensitiveDetector {
         return Map.copyOf(results);
     }
 
-    enum Status { COMPLETE, INCOMPLETE, FAILED }
+    enum Status {
+        COMPLETE, INCOMPLETE, FAILED, INVALID_INPUT, TOO_LONG, LIMIT_EXCEEDED, QUEUE_FULL,
+        TIMEOUT, UNAVAILABLE, NATIVE_ERROR, INFERENCE_FAILED, INVALID_ENTITY, BATCH_MISMATCH, CLOSING
+    }
 
     record Result(Status status, List<SensitiveEntity> entities) {
         public Result {

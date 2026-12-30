@@ -11,6 +11,14 @@ import java.util.concurrent.locks.LockSupport;
 public final class TestConfigFiles {
     private TestConfigFiles() {}
 
+    public static ResponsePolicy demoResponse() throws IOException {
+        var props = new java.util.Properties();
+        try (var reader = Files.newBufferedReader(Path.of("../config/proxy-ai.example.properties"))) {
+            props.load(reader);
+        }
+        return ResponsePolicy.load(props);
+    }
+
     /** Windows 轮询期间可能短暂占用目标文件。只重试同一次原子移动，持续失败仍抛出原异常。 */
     public static void replace(Path source, Path target) throws IOException {
         long start = System.nanoTime();
