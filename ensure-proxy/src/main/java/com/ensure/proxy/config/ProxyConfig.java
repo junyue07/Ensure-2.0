@@ -13,7 +13,25 @@ import java.util.Properties;
 public record ProxyConfig(String host, int port, String upstreamHost, int upstreamPort,
                           int connectTimeoutMs, int responseTimeoutMs, int maxRequestSize, int maxResponseSize,
                           RuleFileConfig rules, int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath,
-                          AiConfig ai, AuthConfig auth) {
+                          AiConfig ai, AuthConfig auth, ServiceKey serviceKey) {
+    public ProxyConfig(String host, int port, String upstreamHost, int upstreamPort, int connectTimeoutMs,
+                       int responseTimeoutMs, int maxRequestSize, int maxResponseSize, RuleFileConfig rules,
+                       int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath, AiConfig ai, AuthConfig auth) {
+        this(host, port, upstreamHost, upstreamPort, connectTimeoutMs, responseTimeoutMs, maxRequestSize,
+                maxResponseSize, rules, auditQueueCapacity, responsePolicy, maskingPath, ai, auth, null);
+    }
+
+    public record ServiceKey(String origin, String value) {
+        static ServiceKey load(Path path) throws IOException {
+            try (var input = Files.newInputStream(path)) {
+                var bytes = input.readNBytes(256);
+                var parts = new String(bytes, StandardCharsets.US_ASCII).lines().toList();
+                if (bytes.length >= 256 || parts.size() != 2) throw new IllegalArgumentException("上游凭据格式无效");
+                return new ServiceKey(parts.getFirst(), parts.getLast());
+            }
+        }
+        @Override public String toString() { return "ServiceKey[redacted]"; }
+    }
     public ProxyConfig(String host, int port, String upstreamHost, int upstreamPort, int connectTimeoutMs,
                        int responseTimeoutMs, int maxRequestSize, int maxResponseSize, RuleFileConfig rules,
                        int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath, AiConfig ai) {
@@ -48,6 +66,10 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
     }
 
     public ProxyConfig {
+        if (serviceKey != null && (auth == null || !serviceKey.value().matches("[A-Za-z0-9_-]{43}")
+                || !("http://" + upstreamHost + ":" + upstreamPort).equals(serviceKey.origin()))) {
+            throw new IllegalArgumentException("上游凭据要求本地认证、有效密钥和完全匹配的源站");
+        }
         if (auth != null) {
             if (maskingPath == null || !"127.0.0.1".equals(host) || !"127.0.0.1".equals(upstreamHost)) {
                 throw new IllegalArgumentException("本地认证需要脱敏策略和回环地址");
@@ -112,7 +134,9 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
                 number(props, "proxy.max-response-size"), rules,
                 props.containsKey("audit.queue-capacity") ? number(props, "audit.queue-capacity") : DEFAULT_AUDIT_CAPACITY,
                 ResponsePolicy.load(props), props.containsKey("masking.path") ? Path.of(required(props, "masking.path")) : null, ai,
-                props.containsKey("auth.path") ? AuthConfig.file(Path.of(required(props, "auth.path")), AuthConfig.class) : null);
+                props.containsKey("auth.path") ? AuthConfig.file(Path.of(required(props, "auth.path")), AuthConfig.class) : null,
+                props.containsKey("upstream.credential-file")
+                        ? ServiceKey.load(Path.of(required(props, "upstream.credential-file"))) : null);
     }
 
     private static String required(Properties props, String key) {

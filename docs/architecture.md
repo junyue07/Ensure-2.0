@@ -1,5 +1,17 @@
 # Ensure-WAF 2.0 架构
 
+## 12A 独立客户系统
+
+```mermaid
+flowchart LR
+    C[本机 HTTP 客户端] --> P[ProxyApplication 18083]
+    P -->|A 客户会话或 B 内部只读凭据| S[EducationServer 19093]
+    S --> D[(独立 H2 文件库)]
+    P -->|仅 B| M[进程内 ONNX 与记录级授权]
+```
+
+客户工程单独构建，不属于根 Maven 反应堆。模式 A 由客户会话决定业务权限。模式 B 的身份与资源权限来自网关本地配置，读到的原始行仅用于本次响应，不回写客户库。[部署细节及限制](education-integration.md)。
+
 ## 阶段 11D 已实现的 Maven 依赖
 
 11D 保留原模块依赖。启用[本地认证](auth.md)后，AuthFilter 首先处理本地认证接口，业务请求检查路由权限并将不可变身份绑定到本次 ProxyExchange。随后执行原 WAF 检测并转发。JsonResponseFilter 从同一棵响应树读取项目 ID，按可信目录生成本响应专用的 AuthorizationContextProvider，交给现有逐记录授权和脱敏流程。身份与模型输入分离，授权事件和字段审计用代理生成的 requestId 关联。

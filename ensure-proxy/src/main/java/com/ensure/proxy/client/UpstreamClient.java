@@ -30,7 +30,13 @@ public final class UpstreamClient {
     /** 始终拼接可信源站与原始路径，禁止客户端 Host、绝对 URI 或重定向选择目的地。 */
     public Mono<ProxyResponse> forward(ProxyExchange exchange, byte[] body) {
         var headers = HttpMessage.endToEnd(exchange.requestHeaders);
-        headers.remove("Host").remove("Expect").remove("Content-Length");
+        headers.remove("Host").remove("Expect").remove("Content-Length").remove("X-Upstream-Key");
+        // 只在可信源站、已完成认证且受响应保护的精确只读路径上注入，不进入请求上下文。
+        if (config.serviceKey() != null && exchange.identity() != null && "GET".equals(exchange.method)
+                && config.auth().routes().containsKey(exchange.rawUri.split("[?]", 2)[0])) {
+            headers.remove("Cookie").remove("Authorization");
+            headers.set("X-Upstream-Key", config.serviceKey().value());
+        }
         headers.set("Host", config.upstreamHost() + ":" + config.upstreamPort());
         headers.set("Accept-Encoding", "identity");
         headers.set("X-Request-Id", exchange.requestId);
@@ -47,6 +53,7 @@ public final class UpstreamClient {
                         return Mono.error(new ProxyFailure(UPSTREAM_ENCODING));
                     }
                     var endToEnd = HttpMessage.endToEnd(response.responseHeaders());
+                    endToEnd.remove("X-Upstream-Key");
                     return HttpMessage.read(inbound, config.maxResponseSize(), RESPONSE_SIZE)
                             .map(bytes -> new ProxyResponse(response.status().code(), endToEnd, bytes));
                 })

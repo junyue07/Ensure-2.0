@@ -1,0 +1,86 @@
+{
+  "accountsPath": "config/local/education/accounts.json",
+  "sessionSeconds": 1800,
+  "maxSessions": 256,
+  "loginsPerMinute": 20,
+  "permissions": {
+    "STUDENT": [
+      "education.read"
+    ],
+    "TEACHER": [
+      "education.read",
+      "project.read"
+    ],
+    "ADMIN": [
+      "education.read",
+      "education.full",
+      "project.read",
+      "project.export",
+      "project.share"
+    ]
+  },
+  "routes": {
+    "/api/internal/projects": {
+      "kind": "PROJECTS",
+      "scene": "VIEW"
+    },
+    "/api/internal/students": {
+      "kind": "STUDENT",
+      "scene": "VIEW"
+    }
+  },
+  "projects": {
+    "P001": {
+      "published": true,
+      "members": []
+    },
+    "P002": {
+      "published": false,
+      "members": [
+        "U003"
+      ]
+    },
+    "P003": {
+      "published": false,
+      "members": [
+        "U004"
+      ]
+    },
+    "P004": {
+      "published": false,
+      "members": []
+    },
+    "P005": {
+      "published": false,
+      "members": []
+    },
+    "P006": {
+      "published": false,
+      "members": []
+    },
+    "P007": {
+      "published": false,
+      "members": []
+    },
+    "P008": {
+      "published": false,
+      "members": []
+    },
+    "P009": {
+      "published": true,
+      "members": []
+    },
+    "P010": {
+      "published": false,
+      "members": []
+    },
+    "P011": {
+      "published": false,
+      "members": []
+    },
+    "P012": {
+      "published": false,
+      "members": []
+    }
+  }
+}

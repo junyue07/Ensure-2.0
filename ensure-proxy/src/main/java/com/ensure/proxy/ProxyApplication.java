@@ -59,7 +59,9 @@ public final class ProxyApplication implements AutoCloseable {
                      AiDispatcher.Backend testBackend) throws IOException {
         rules = new RuleReloadService(config.rules(), config.maskingPath(), config.responsePolicy(), config.ai().enabled());
         try {
+            long start = System.nanoTime();
             ai = config.ai().enabled() ? openAi(config, testBackend) : null;
+            if (ai != null) LOG.info("AI initMs={}", (System.nanoTime() - start) / 1_000_000);
         } catch (IOException failure) {
             rules.close();
             throw failure;
@@ -106,8 +108,16 @@ public final class ProxyApplication implements AutoCloseable {
             try (var app = new ProxyApplication(config)) {
                 Runtime.getRuntime().addShutdownHook(new Thread(app::close, "proxy-shutdown"));
                 LOG.info("HTTP 代理已启动 {}:{}", config.host(), app.port());
-                app.server.awaitClose();
+                String stop = System.getProperty("proxy.stopFile");
+                if (stop == null) app.server.awaitClose();
+                else {
+                    // 可选本地生命周期信号，由主线程等待，退出时复用原有关闭流程。
+                    var signal = java.nio.file.Path.of(stop);
+                    while (!java.nio.file.Files.exists(signal)) java.util.concurrent.TimeUnit.MILLISECONDS.sleep(200);
+                }
             }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         } catch (IOException | RuntimeException failure) {
             LOG.error("代理启动失败：{}", failure.getMessage());
             System.exit(1);

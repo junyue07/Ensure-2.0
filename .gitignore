@@ -70,3 +70,5 @@ __pycache__/
 /ml/environment.json
 Thumbs.db
 .DS_Store
+/examples/education-server/local/
+/examples/education-server/**/*.db

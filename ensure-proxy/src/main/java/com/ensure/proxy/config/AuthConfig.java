@@ -66,7 +66,11 @@ public record AuthConfig(String accountsPath, int sessionSeconds, int maxSession
         routes.forEach((path, rule) -> {
             var expected = rule.kind() == Kind.PROJECTS ? Set.of("/data/*/description")
                     : Set.of("/data/studentId", "/data/email");
-            if (!expected.equals(Set.copyOf(response.routes().get(path)))) {
+            var pointers = Set.copyOf(response.routes().get(path));
+            boolean studentArray = rule.kind() == Kind.STUDENT
+                    && pointers.containsAll(Set.of("/data/*/studentId", "/data/*/email"))
+                    && pointers.stream().allMatch(p -> p.startsWith("/data/*/"));
+            if (!expected.equals(pointers) && !studentArray) {
                 throw new IllegalArgumentException("资源类型与保护字段不一致");
             }
         });

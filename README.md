@@ -4,6 +4,33 @@
 
 目标是面向教育科研场景的轻量级应用层安全防护网关。旧方案的代理、业务模型和外部服务耦合，难以单独验证一次响应如何被处理。新版从独立工程开始，先固定模块边界，再逐步加入代理、识别和脱敏。资源节省和模型效果有待实验验证。
 
+## 阶段 12A
+
+新增[独立教育科研业务系统](examples/education-server/README.md)及[接入、验证和性能记录](docs/education-integration.md)。两个正式 JAR 分别启动。执行下列命令前，使用 JDK 21 分别在根目录和 examples/education-server 构建，或在根目录运行 `.\scripts\education-demo.ps1 Build` 和首次 `.\scripts\education-demo.ps1 Init` 生成本地账户及密钥。
+
+模式 A 保留客户登录。在两个独立 PowerShell 窗口分别从仓库根目录执行。
+
+```powershell
+# 窗口一
+Set-Location examples/education-server
+java -jar target/education-server.jar
+# 窗口二
+java -jar ensure-proxy/target/ensure-proxy-2.0.0-SNAPSHOT.jar config/proxy-education.example.properties
+```
+
+模式 B 使用 Ensure 认证和本地模型。需要 `mvn -Pai clean verify` 的代理和已初始化的独立服务凭据。先停止模式 A，再分别执行以下命令，Ctrl+C 结束手动启动的进程。
+
+```powershell
+# 窗口一
+Set-Location examples/education-server
+java -jar target/education-server.jar --education.internal-key=local/service.key
+# 窗口二
+$env:DJL_OFFLINE='true'
+$env:RUST_FLAVOR='cpu'
+$env:DJL_CACHE_DIR=(Resolve-Path ml/runs/onnx-11c/djl).Path
+java -jar ensure-proxy/target/ensure-proxy-2.0.0-SNAPSHOT.jar config/proxy-education-ai.example.properties
+```
+
 ## 阶段 11D
 
 已完成最小管理端、固定上游 HTTP 反向代理、请求检测、规则热更新、单机限流、封禁、异步审计和基于业务属性的 JSON 字段脱敏。代理可选择在授权后对指定自由文本调用本地 NER 和上下文分类。[AI 演示与验证](docs/ai-inference.md)使用虚构数据和服务端测试身份。默认关闭 AI 和认证。可选[本机账户、会话与项目授权演示](docs/auth.md)通过实际登录在同一接口对照五个账户。
