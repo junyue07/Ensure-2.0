@@ -51,7 +51,14 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
     /** 显式传入当前响应的授权映射，跨线程时仅携带本次请求的不可变属性。 */
     public CompletableFuture<List<FieldProcessingResult>> process(String requestId, String route,
             List<TextCandidate> items, AuthorizationContextProvider provider) {
-        var snapshot = snapshots.get();
+        return process(requestId,route,items,provider,snapshots.get());
+    }
+
+    /** 网关可在请求入口固定策略，异步授权完成后不再读取最新版本。 */
+    public CompletableFuture<List<FieldProcessingResult>> process(String requestId, String route,
+            List<TextCandidate> items, AuthorizationContextProvider provider, MaskingPolicySnapshot pinned) {
+        var snapshot = pinned==null ? snapshots.get() : pinned;
+        if (provider==null) provider=authorization;
         var batch = new MaskingAudit.Batch(requestId, snapshot.version(), System.nanoTime());
         var contexts = new HashMap<String, AccessContext>();
         var inputs = new ArrayList<SensitiveDetector.Input>();

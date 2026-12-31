@@ -25,6 +25,7 @@ public final class RemoteAuthorizationClient implements AutoCloseable {
     private static final JsonMapper JSON=new JsonMapper();
     private static final org.slf4j.Logger LOG=LoggerFactory.getLogger(RemoteAuthorizationClient.class);
     private final RemoteConfig config;
+    private final ProxyConfig proxy;
     private final ConnectionProvider pool;
     private final HttpClient client;
     private final Scheduler workers;
@@ -43,14 +44,20 @@ public final class RemoteAuthorizationClient implements AutoCloseable {
     }
 
     public RemoteAuthorizationClient(ProxyConfig proxy,Scheduler workers) {
+        this.proxy=proxy;
         this.config=proxy.remote();
         this.workers=workers;
         this.key=proxy.serviceKey().value();
         slots=new Semaphore(config.concurrency());
         pool=ConnectionProvider.builder("authorization").maxConnections(config.concurrency())
                 .pendingAcquireMaxCount(config.concurrency()).pendingAcquireTimeout(Duration.ofMillis(config.connectMs())).build();
-        client=HttpClient.create(pool).option(ChannelOption.CONNECT_TIMEOUT_MILLIS,config.connectMs())
+        try {
+            client=SiteTls.secure(HttpClient.create(pool),proxy,true).option(ChannelOption.CONNECT_TIMEOUT_MILLIS,config.connectMs())
                 .responseTimeout(Duration.ofMillis(config.timeoutMs())).disableRetry(true).followRedirect(false).compress(false);
+        } catch (RuntimeException invalid) {
+            pool.dispose();
+            throw invalid;
+        }
     }
 
     public Mono<AuthorizationContextProvider> authorize(ProxyExchange exchange, String route, JsonNode root, String binding) {
@@ -63,7 +70,7 @@ public final class RemoteAuthorizationClient implements AutoCloseable {
             if (!slots.tryAcquire()) {
                 fallback.increment();
                 errors.increment();
-                LOG.warn("requestId={} authorization=BUSY",id);
+                LOG.warn("siteId={} requestId={} authorization=BUSY",proxy.siteId(),id);
                 return Mono.error(new ProxyFailure(GRANT_SERVICE));
             }
             // 在向下游发出终止信号之前释放配额，取消也只释放一次。
@@ -109,13 +116,14 @@ public final class RemoteAuthorizationClient implements AutoCloseable {
     private void record(String id,long start,String outcome) {
         long us=(System.nanoTime()-start)/1000;
         micros.add(us);
-        LOG.info("requestId={} authorization={} authUs={}",id,outcome,us);
+        LOG.info("siteId={} requestId={} authorization={} authUs={}",proxy.siteId(),id,outcome,us);
     }
 
     // 新建出站头集合。授权端只收到所需会话、服务身份、请求关联 ID 及批量资源描述。
     private Mono<byte[]> post(String id,String cookie,byte[] body) {
         return client.headers(h->h.set("Content-Type","application/json").set("Cookie",cookie)
                         .set("X-Upstream-Key",key).set("X-Request-Id",id).set("Accept-Encoding","identity"))
+                .headers(h->h.set("Host",proxy.authority()))
                 .post().uri(config.origin()+config.path())
                 .send((request,out)->out.sendByteArray(Mono.just(body)))
                 .response((res,in)->{
@@ -126,11 +134,11 @@ public final class RemoteAuthorizationClient implements AutoCloseable {
                             || !headers.get("Content-Type").matches("(?i)application/json(?:;\\s*charset=utf-8)?")
                             || headers.contains("Set-Cookie")) return Mono.error(new ProxyFailure(GRANT_INVALID));
                     return HttpMessage.read(in,config.maxBytes(),GRANT_INVALID);
-                }).single();
+                }).single().doOnError(error->{ if (proxy.transport()!=null) proxy.transport().failure(error); });
     }
 
     @Override public void close() {
         pool.disposeLater().block(Duration.ofSeconds(5));
-        LOG.info("authorization closed {}",stats());
+        LOG.info("siteId={} authorization closed {}",proxy.siteId(),stats());
     }
 }

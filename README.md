@@ -4,6 +4,19 @@
 
 目标是面向教育科研场景的轻量级应用层安全防护网关。旧方案的代理、业务模型和外部服务耦合，难以单独验证一次响应如何被处理。新版从独立工程开始，先固定模块边界，再逐步加入代理、识别和脱敏。资源节省和模型效果有待实验验证。
 
+## 阶段 12C
+
+[多站点操作与实测](docs/multisite.md) · [TLS 证书与信任配置](docs/tls.md) · [示例清单](config/sites.example.json)
+
+Windows PowerShell 7.2+、JDK 21、Python 3、Maven 和已准备好的本地模型及 DJL 缓存。在仓库根目录执行。示例与旧演示共用 19093，先停止旧演示。
+
+```powershell
+.\scripts\multisite-demo.ps1
+.\scripts\multisite-demo.ps1 Sites
+.\scripts\multisite-demo.ps1 Compare
+.\scripts\multisite-demo.ps1 Stop
+```
+
 ## 阶段 12B
 
 [模式 C 客户会话与远程授权](docs/remote-authorization.md)复用客户登录。在根目录使用 PowerShell 7.2+，需要 JDK 21、已有本地模型及 DJL 缓存。首次运行可用 `.\scripts\education-demo.ps1 -Mode C`。已有 12A 环境需先重新 Build。
@@ -105,10 +118,10 @@ mvn -pl ensure-proxy -am verify -gs .mvn/central-settings.xml "-Dmaven.repo.loca
 mvn -pl ensure-proxy -am dependency:tree -gs .mvn/central-settings.xml "-Dmaven.repo.local=G:\MAVEN_REPOSITORY" -B -ntp
 ```
 
-- 支持 HTTP/1.1 的 GET、POST、PUT、DELETE、PATCH、OPTIONS 和 HEAD。只接受以斜杠开头的路径，不跟随上游重定向，不支持 CONNECT、协议升级或 HTTPS。
+- 支持 HTTP/1.1 的 GET、POST、PUT、DELETE、PATCH、OPTIONS 和 HEAD。只接受以斜杠开头的路径，不跟随上游重定向，不支持 CONNECT 或协议升级。旧 properties 入口保持 HTTP，HTTPS 使用 --sites 入口。
 - 请求和响应按字节聚合，默认分别限制为 1 MiB 和 2 MiB，超限返回 413 和 502。不适合大文件及流式下载。仅处理 identity，压缩请求返回 415，压缩上游响应返回 502。
 - 默认连接超时 3000 ms，上游读空闲超时 5000 ms。上游总等待上限为两者之和。请求和响应过滤链各自使用响应超时，超时返回 504。
-- 访问日志只输出代理生成的请求 ID、方法、配置的接口标识（缺省为 `-`）、状态和耗时。日志不输出原始 URI。
+- 访问日志只输出站点 ID、代理生成的请求 ID、方法、配置的接口标识（缺省为 `-`）、状态和耗时。日志不输出原始 URI。
 
 ## 外部规则和热更新
 

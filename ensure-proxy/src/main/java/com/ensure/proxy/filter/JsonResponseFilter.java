@@ -29,6 +29,7 @@ public final class JsonResponseFilter implements ResponseFilter {
             "application/(?:[a-z0-9!#$&^_.+-]+\\+)?json(?:\\s*;\\s*charset\\s*=\\s*(?:utf-8|\"utf-8\"))?",
             Pattern.CASE_INSENSITIVE);
     private final ResponsePolicy policy;
+    private final com.ensure.proxy.config.Sites.Transport transport;
     private final AuthConfig auth;
     private final RemoteAuthorizationClient remote;
     private final int limit;
@@ -45,6 +46,7 @@ public final class JsonResponseFilter implements ResponseFilter {
                               RemoteAuthorizationClient remote) {
         if ((remote!=null)!=(config.remote()!=null)) throw new IllegalArgumentException("缺少匹配的授权客户端");
         this.remote=remote;
+        transport=config.transport();
         policy = config.responsePolicy();
         auth = config.auth();
         if ((auth != null || remote!=null) && !(processor instanceof PolicyBasedFieldProcessor)) {
@@ -71,7 +73,7 @@ public final class JsonResponseFilter implements ResponseFilter {
         int status = reply.status();
         if (remote!=null && (status!=200 || reply.headers().contains("Set-Cookie"))) {
             org.slf4j.LoggerFactory.getLogger(JsonResponseFilter.class)
-                    .info("requestId={} customerDenied status={}",exchange.requestId,status);
+                    .info("siteId={} requestId={} customerDenied status={}",exchange.siteId,exchange.requestId,status);
             return Mono.error(new ProxyFailure(status==401 ? CUSTOMER_AUTH : status==403 ? CUSTOMER_DENIED
                     : status==400 ? INVALID_INPUT : RESPONSE_PROCESSING));
         }
@@ -79,6 +81,7 @@ public final class JsonResponseFilter implements ResponseFilter {
             return Mono.just(protect(reply, new byte[0]));
         }
 
+        var mask=exchange.snapshot==null ? null : exchange.snapshot.masking();
         // 第一次切换负责解析与启动批处理，第二次切换避免在异步回调的网络线程中重建 JSON。
         return Mono.fromCallable(() -> {
                     var types = reply.headers().getAll("Content-Type");
@@ -92,23 +95,27 @@ public final class JsonResponseFilter implements ResponseFilter {
                 .flatMap(batch -> (remote!=null ? remote.authorize(exchange,route,batch.root(),
                                 bindings.size()==1 ? bindings.getFirst() : null)
                         .flatMap(provider->Mono.fromFuture(((PolicyBasedFieldProcessor)processor)
-                                .process(exchange.requestId,route,batch.items(),provider)))
-                        : Mono.fromFuture(auth == null
+                                .process(exchange.requestId,route,batch.items(),provider,mask)))
+                        : Mono.fromFuture(!(processor instanceof PolicyBasedFieldProcessor)
                         ? processor.process(exchange.requestId, route, batch.items())
                         : ((PolicyBasedFieldProcessor) processor).process(exchange.requestId, route, batch.items(),
-                            RecordAuthorization.bind(auth, exchange.identity(), route, batch.root()))))
+                            auth==null ? null : RecordAuthorization.bind(auth, exchange.identity(), route, batch.root()),mask)))
                         .switchIfEmpty(Mono.error(() -> new ProxyFailure(RESPONSE_PROCESSING)))
                         .publishOn(workers)
                         .map(results -> {
                             try {
-                                return protect(reply, batch.rebuild(mapper, policy, results, limit));
+                                var rebuilt=batch.rebuild(mapper, policy, results, limit);
+                                if (transport!=null) transport.masked.add(results.stream().filter(r ->
+                                        r.processingStatus()!=com.ensure.contracts.ProcessingStatus.KEEP).count());
+                                return protect(reply, rebuilt);
                             } catch (IOException invalid) {
                                 throw new ProxyFailure(RESPONSE_PROCESSING);
                             }
                         }))
                 .onErrorMap(PolicyBasedFieldProcessor.RecordDenied.class, error -> new ProxyFailure(BLOCKED))
                 .onErrorMap(error -> !(error instanceof ProxyFailure), error -> new ProxyFailure(RESPONSE_PROCESSING))
-                .timeout(Duration.ofMillis(policy.timeoutMs()), Mono.error(() -> new ProxyFailure(TIMEOUT)));
+                .timeout(Duration.ofMillis(policy.timeoutMs()), Mono.error(() -> new ProxyFailure(TIMEOUT)))
+                .doOnError(error -> { if (transport!=null) transport.fallbacks.increment(); });
     }
 
     private static ProxyResponse protect(ProxyResponse reply, byte[] body) {

@@ -11,6 +11,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ProxyExchange {
     public final String requestId = UUID.randomUUID().toString();
     public final long startNanos = System.nanoTime();
+    public final String siteId;
+    public final com.ensure.proxy.config.RuleReloadService.Snapshot snapshot;
     public final String clientIp;
     public final String method;
     public final String rawUri;
@@ -28,6 +30,13 @@ public final class ProxyExchange {
     public com.ensure.contracts.RequestIdentity identity() { return identity; }
 
     public ProxyExchange(HttpServerRequest request, String origin) {
+        this(request,origin,"single",null);
+    }
+
+    public ProxyExchange(HttpServerRequest request, String origin, String siteId,
+                         com.ensure.proxy.config.RuleReloadService.Snapshot snapshot) {
+        this.siteId=siteId;
+        this.snapshot=snapshot;
         var remote = request.remoteAddress();
         clientIp = remote == null ? "-" : remote.getAddress().getHostAddress();
         method = request.method().name();

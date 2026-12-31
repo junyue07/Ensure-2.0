@@ -53,7 +53,7 @@ class CatalogApi {
         return user.id()+":"+req.getSession(false).getAttribute("binding");
     }
 
-    @GetMapping("/api/catalog/projects")
+    @GetMapping("${education.catalog-path:/api/catalog/projects}")
     Result projects(HttpServletRequest req,HttpServletResponse res,@RequestParam(defaultValue="1") int page,
                     @RequestParam(defaultValue="4") int size,@RequestParam(defaultValue="asc") String order) {
         var user=principal(req,res);

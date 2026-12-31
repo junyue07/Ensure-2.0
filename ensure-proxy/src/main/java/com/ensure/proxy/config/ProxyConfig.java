@@ -13,7 +13,20 @@ import java.util.Properties;
 public record ProxyConfig(String host, int port, String upstreamHost, int upstreamPort,
                           int connectTimeoutMs, int responseTimeoutMs, int maxRequestSize, int maxResponseSize,
                           RuleFileConfig rules, int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath,
-                          AiConfig ai, AuthConfig auth, ServiceKey serviceKey, RemoteConfig remote) {
+                          AiConfig ai, AuthConfig auth, ServiceKey serviceKey, RemoteConfig remote, Sites.Transport transport) {
+    public ProxyConfig(String host, int port, String upstreamHost, int upstreamPort, int connectTimeoutMs,
+                       int responseTimeoutMs, int maxRequestSize, int maxResponseSize, RuleFileConfig rules,
+                       int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath, AiConfig ai,
+                       AuthConfig auth, ServiceKey serviceKey, RemoteConfig remote) {
+        this(host,port,upstreamHost,upstreamPort,connectTimeoutMs,responseTimeoutMs,maxRequestSize,maxResponseSize,
+                rules,auditQueueCapacity,responsePolicy,maskingPath,ai,auth,serviceKey,remote,null);
+    }
+
+    public String siteId() { return transport==null ? "single" : transport.site.siteId(); }
+    public String authority() {
+        return transport==null || transport.site.upstreamHostHeader().isEmpty()
+                ? upstreamHost+":"+upstreamPort : transport.site.upstreamHostHeader();
+    }
     public ProxyConfig(String host, int port, String upstreamHost, int upstreamPort, int connectTimeoutMs,
                        int responseTimeoutMs, int maxRequestSize, int maxResponseSize, RuleFileConfig rules,
                        int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath, AiConfig ai, AuthConfig auth) {
@@ -66,20 +79,26 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
     }
 
     public ProxyConfig {
+        String scheme=transport==null ? "http" : transport.scheme;
+        boolean local="127.0.0.1".equals(host) && "127.0.0.1".equals(upstreamHost);
+        if (transport!=null && !"https".equals(scheme)
+                && (!"127.0.0.1".equals(upstreamHost) || !transport.site.upstreamCa().isEmpty()
+                    || !transport.site.authorizationCa().isEmpty()))
+            throw new IllegalArgumentException("明文上游仅限本地且不能指定 CA");
         if (remote != null) {
-            if (auth!=null || serviceKey==null || maskingPath==null || port==upstreamPort
-                    || !"127.0.0.1".equals(host) || !"127.0.0.1".equals(upstreamHost)
+            if (auth!=null || serviceKey==null || maskingPath==null || (transport==null && port==upstreamPort)
+                    || (!local && !"https".equals(scheme))
                     || !serviceKey.origin().equals(remote.origin()) || remote.timeoutMs()>=responseTimeoutMs)
-                throw new IllegalArgumentException("远程授权需要唯一模式、独立回环上游及绑定凭据");
+                throw new IllegalArgumentException("远程授权需要唯一模式、可信上游及绑定凭据");
             remote.validate(responsePolicy);
         }
         if (serviceKey != null && ((auth == null && remote == null) || !serviceKey.value().matches("[A-Za-z0-9_-]{43}")
-                || !("http://" + upstreamHost + ":" + upstreamPort).equals(serviceKey.origin()))) {
-            throw new IllegalArgumentException("上游凭据要求本地认证、有效密钥和完全匹配的源站");
+                || !(scheme + "://" + upstreamHost + ":" + upstreamPort).equals(serviceKey.origin()))) {
+            throw new IllegalArgumentException("上游凭据要求启用认证、有效密钥和完全匹配的源站");
         }
         if (auth != null) {
-            if (maskingPath == null || !"127.0.0.1".equals(host) || !"127.0.0.1".equals(upstreamHost)) {
-                throw new IllegalArgumentException("本地认证需要脱敏策略和回环地址");
+            if (maskingPath == null || (!local && !"https".equals(scheme))) {
+                throw new IllegalArgumentException("本地认证需要脱敏策略和受信任传输");
             }
             auth.validate(responsePolicy);
         }
@@ -106,11 +125,15 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
     }
 
     public String origin() {
-        return "http://" + upstreamHost + ":" + upstreamPort;
+        return (transport==null ? "http" : transport.scheme) + "://" + upstreamHost + ":" + upstreamPort;
     }
 
     /** 外部文件必须完整，避免错写配置时静默回退到默认上游。 */
     public static ProxyConfig load(String... args) throws IOException {
+        return loadSite(null,args);
+    }
+
+    public static ProxyConfig loadSite(Sites.Site site, String... args) throws IOException {
         if (args.length > 1) throw new IllegalArgumentException("用法：java -jar ensure-proxy.jar [proxy.properties]");
         var props = new Properties();
         try (var stream = args.length == 0 ? ProxyConfig.class.getResourceAsStream("/proxy.properties")
@@ -118,7 +141,8 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
             if (stream == null) throw new IOException("缺少 proxy.properties");
             props.load(new InputStreamReader(stream, StandardCharsets.UTF_8));
         }
-        if (!"http".equalsIgnoreCase(required(props, "upstream.scheme"))) {
+        String scheme=required(props,"upstream.scheme").toLowerCase(java.util.Locale.ROOT);
+        if (!"http".equals(scheme) && !(site!=null && "https".equals(scheme))) {
             throw new IllegalArgumentException("upstream.scheme 只支持 http");
         }
         int port = number(props, "proxy.port");
@@ -150,7 +174,8 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
                 props.containsKey("auth.path") ? AuthConfig.file(Path.of(required(props, "auth.path")), AuthConfig.class) : null,
                 props.containsKey("upstream.credential-file")
                         ? ServiceKey.load(Path.of(required(props, "upstream.credential-file"))) : null,
-                external ? AuthConfig.file(Path.of(required(props,"auth.remote-path")),RemoteConfig.class) : null);
+                external ? AuthConfig.file(Path.of(required(props,"auth.remote-path")),RemoteConfig.class) : null,
+                site==null ? null : new Sites.Transport(site,scheme));
     }
 
     private static String required(Properties props, String key) {

@@ -34,6 +34,10 @@ config/local/
 secrets/
 *.key
 *.pem
+*.pass
+*.csr
+*.crt
+*.cer
 *.p12
 *.pfx
 *.jks

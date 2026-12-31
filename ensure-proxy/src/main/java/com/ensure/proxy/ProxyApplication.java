@@ -60,16 +60,25 @@ public final class ProxyApplication implements AutoCloseable {
 
     ProxyApplication(ProxyConfig config, FieldProcessor processor, AuthorizationContextProvider provider,
                      AiDispatcher.Backend testBackend) throws IOException {
-        rules = new RuleReloadService(config.rules(), config.maskingPath(), config.responsePolicy(), config.ai().enabled());
+        this(config,processor,provider,testBackend,null);
+    }
+
+    ProxyApplication(ProxyConfig config, com.ensure.proxy.ai.SharedModel model) throws IOException {
+        this(config,FieldProcessor.hideAll(),AuthorizationContextProvider.DENY,null,model);
+    }
+
+    private ProxyApplication(ProxyConfig config, FieldProcessor processor, AuthorizationContextProvider provider,
+                             AiDispatcher.Backend testBackend, com.ensure.proxy.ai.SharedModel shared) throws IOException {
+        rules = new RuleReloadService(config.rules(), config.maskingPath(), config.responsePolicy(), config.ai().enabled(),config.siteId());
         try {
             long start = System.nanoTime();
-            ai = config.ai().enabled() ? openAi(config, testBackend) : null;
+            ai = config.ai().enabled() ? openAi(config, shared==null ? testBackend : shared.acquire()) : null;
             if (ai != null) LOG.info("AI initMs={}", (System.nanoTime() - start) / 1_000_000);
         } catch (IOException failure) {
             rules.close();
             throw failure;
         }
-        audit = new AsyncAuditPublisher(config.auditQueueCapacity(), event -> LOG.info("securityEvent={}", event));
+        audit = new AsyncAuditPublisher(config.auditQueueCapacity(), event -> LOG.info("siteId={} securityEvent={}", config.siteId(),event));
         workers = Schedulers.newBoundedElastic(4, 32, "waf");
         try {
             adapter = new WafRequestFilterAdapter(rules.chain(), audit, workers);
@@ -86,7 +95,7 @@ public final class ProxyApplication implements AutoCloseable {
                     ? List.of(new JsonResponseFilter(config, processor, workers, remote)) : List.of();
             List<RequestFilter> requests = remote!=null ? List.of(new CustomerSessionFilter(config.remote()),adapter)
                     : auth == null ? List.of(adapter) : List.of(auth, adapter);
-            server = new ReverseProxyServer(config, requests, responses);
+            server = new ReverseProxyServer(config, requests, responses,rules);
         } catch (IOException | RuntimeException | Error failure) {
             closeServices();
             throw failure;
@@ -98,7 +107,7 @@ public final class ProxyApplication implements AutoCloseable {
         try {
             var backend = supplied == null ? new OnnxBackend(config.ai()) : supplied;
             try {
-                return new AiDispatcher(config.ai(), backend);
+                return new AiDispatcher(config.ai(), backend,config.siteId());
             } catch (RuntimeException | Error failed) {
                 try (backend) { throw failed; }
             }
@@ -109,6 +118,15 @@ public final class ProxyApplication implements AutoCloseable {
 
     public static void main(String[] args) {
         try {
+            if (args.length==2 && "--sites".equals(args[0])) {
+                try (var sites=new MultiSiteServer(com.ensure.proxy.config.Sites.load(java.nio.file.Path.of(args[1])))) {
+                    Runtime.getRuntime().addShutdownHook(new Thread(sites::close,"sites-shutdown"));
+                    String stop=System.getProperty("proxy.stopFile");
+                    if (stop==null) sites.awaitClose();
+                    else while (!java.nio.file.Files.exists(java.nio.file.Path.of(stop))) TimeUnit.MILLISECONDS.sleep(200);
+                }
+                return;
+            }
             var config = ProxyConfig.load(args);
             try (var app = new ProxyApplication(config)) {
                 Runtime.getRuntime().addShutdownHook(new Thread(app::close, "proxy-shutdown"));
@@ -128,6 +146,8 @@ public final class ProxyApplication implements AutoCloseable {
             System.exit(1);
         }
     }
+
+    com.ensure.proxy.handler.ProxyHandler handler() { return server.handler(); }
 
     public int port() { return server.port(); }
     public void reloadAccounts() throws IOException {

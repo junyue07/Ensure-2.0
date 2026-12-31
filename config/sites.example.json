@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "bind": "127.0.0.1",
+  "httpPort": 18084,
+  "httpsPort": 18443,
+  "redirect": true,
+  "sites": [
+    {
+      "siteId": "education",
+      "name": "教务站",
+      "enabled": true,
+      "domains": [
+        "jw.example.test"
+      ],
+      "properties": "config/local/multisite/education/proxy.properties",
+      "keyStore": "config/local/multisite/education/site.p12",
+      "passwordFile": "config/local/multisite/education/site.pass",
+      "upstreamHostHeader": "localhost:19093",
+      "upstreamCa": "config/local/multisite/education/ca.pem",
+      "authorizationCa": "config/local/multisite/education/ca.pem"
+    },
+    {
+      "siteId": "research",
+      "name": "科研站",
+      "enabled": true,
+      "domains": [
+        "research.example.test"
+      ],
+      "properties": "config/local/multisite/research/proxy.properties",
+      "keyStore": "config/local/multisite/research/site.p12",
+      "passwordFile": "config/local/multisite/research/site.pass",
+      "upstreamHostHeader": "localhost:19094",
+      "upstreamCa": "config/local/multisite/research/ca.pem",
+      "authorizationCa": "config/local/multisite/research/ca.pem"
+    }
+  ]
+}

@@ -24,6 +24,7 @@ import static com.ensure.proxy.exception.ProxyFailure.Error.*;
 public final class ProxyHandler {
     private static final Logger LOG = LoggerFactory.getLogger(ProxyHandler.class);
     private static final List<String> METHODS = List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD");
+    private final com.ensure.proxy.config.RuleReloadService rules;
     private final ProxyConfig config;
     private final UpstreamClient upstream;
     private final List<RequestFilter> requests;
@@ -31,6 +32,12 @@ public final class ProxyHandler {
 
     public ProxyHandler(ProxyConfig config, UpstreamClient upstream,
                         List<RequestFilter> requests, List<ResponseFilter> responses) {
+        this(config,upstream,requests,responses,null);
+    }
+
+    public ProxyHandler(ProxyConfig config, UpstreamClient upstream, List<RequestFilter> requests,
+                        List<ResponseFilter> responses, com.ensure.proxy.config.RuleReloadService rules) {
+        this.rules=rules;
         this.config = config;
         this.upstream = upstream;
         this.requests = List.copyOf(requests);
@@ -38,7 +45,8 @@ public final class ProxyHandler {
     }
 
     public Mono<Void> handle(HttpServerRequest req, HttpServerResponse res) {
-        var exchange = new ProxyExchange(req, config.origin());
+        if (config.transport()!=null) config.transport().requests.increment();
+        var exchange = new ProxyExchange(req, config.origin(),config.siteId(),rules==null ? null : rules.snapshot());
         // 所有可恢复错误在提交前转换。写出阶段失败时禁止再次发送错误正文。
         return Mono.defer(() -> process(req, exchange))
                 .onErrorResume(error -> {
@@ -118,10 +126,11 @@ public final class ProxyHandler {
         long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - exchange.startNanos);
         int status = signal == SignalType.CANCEL ? 499 : exchange.responseStatus;
         String id = exchange.requestId;
+        String site = exchange.siteId;
         String method = exchange.method;
         String route = (String) exchange.attributes.getOrDefault("routeId", "-");
         // 控制台输出移出 I/O 线程，日志任务不捕获请求头、正文或查询串。
         Schedulers.boundedElastic().schedule(() ->
-                LOG.info("requestId={} method={} routeId={} status={} durationMs={}", id, method, route, status, ms));
+                LOG.info("siteId={} requestId={} method={} routeId={} status={} durationMs={}", site, id, method, route, status, ms));
     }
 }

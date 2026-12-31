@@ -39,6 +39,14 @@ public final class RuleReloadService implements AutoCloseable {
 
     public RuleReloadService(RuleFileConfig config, Path maskingPath, ResponsePolicy response, boolean aiEnabled)
             throws IOException {
+        this(config,maskingPath,response,aiEnabled,"single");
+    }
+
+    private final String siteId;
+
+    public RuleReloadService(RuleFileConfig config, Path maskingPath, ResponsePolicy response, boolean aiEnabled,
+                             String siteId) throws IOException {
+        this.siteId=siteId;
         this.aiEnabled = aiEnabled;
         final RuleRepository repository;
         try {
@@ -101,8 +109,19 @@ public final class RuleReloadService implements AutoCloseable {
         }
         int enabled = next.enabled() ? (int) next.policies().stream().filter(p -> p.enabled()).count() : 0;
         currentMask.set(next);
-        LOG.info("脱敏配置 version={} freeTextMode={}", next.version(), next.freeTextMode());
+        LOG.info("siteId={} 脱敏配置 version={} freeTextMode={}", siteId,next.version(), next.freeTextMode());
         return new Loaded(next.version(), enabled);
+    }
+
+    public record Snapshot(RuleRepository.Active active, MaskingPolicySnapshot masking) {}
+
+    /** 规则和脱敏由同一调度线程分别发布。两次读取同一规则引用，确保存在共同的取样时刻。 */
+    public Snapshot snapshot() {
+        while (true) {
+            var active=chain.active();
+            var mask=currentMask.get();
+            if (active==chain.active()) return new Snapshot(active,mask);
+        }
     }
 
     public SecurityFilterChain chain() { return chain; }
@@ -116,7 +135,7 @@ public final class RuleReloadService implements AutoCloseable {
         Loaded publish(byte[] bytes) throws IOException;
     }
 
-    private static final class WatchedFile {
+    private final class WatchedFile {
         private final String name;
         private final Path path;
         private final Loader loader;
@@ -133,7 +152,7 @@ public final class RuleReloadService implements AutoCloseable {
         }
 
         private void logSuccess() {
-            LOG.info("配置加载成功 name={} version={} enabledCount={}", name, status.version(), status.enabledCount());
+            LOG.info("siteId={} 配置加载成功 name={} version={} enabledCount={}", siteId,name, status.version(), status.enabledCount());
         }
 
         /** 比较字节而非时间戳。单个文件失效不影响另一份配置，也不打印配置片段。 */
@@ -150,7 +169,7 @@ public final class RuleReloadService implements AutoCloseable {
             } catch (IOException | RuntimeException failed) {
                 status = new Status(old.version(), old.enabledCount(), old.lastSuccess(), Instant.now(),
                         old.successes(), old.failures() + 1);
-                LOG.warn("配置更新失败 name={} 保留版本 {} 错误类型 {}", name, old.version(), failed.getClass().getSimpleName());
+                LOG.warn("siteId={} 配置更新失败 name={} 保留版本 {} 错误类型 {}", siteId,name, old.version(), failed.getClass().getSimpleName());
             }
         }
     }

@@ -175,7 +175,7 @@ class SchoolApi implements WebMvcConfigurer, HandlerInterceptor {
                 all,uid,keyword,order.equals("desc"),size,offset(page,size,keyword)));
     }
 
-    @GetMapping({"/api/research/projects","/api/research/projects/search"})
+    @GetMapping({"${education.list-path:/api/research/projects}","/api/research/projects/search"})
     Result projectList(HttpServletRequest request,@RequestParam(defaultValue="1") int page,
             @RequestParam(defaultValue="4") int size,@RequestParam(defaultValue="") String keyword,
             @RequestParam(defaultValue="asc") String order) {

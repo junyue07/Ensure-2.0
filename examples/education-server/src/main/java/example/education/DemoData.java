@@ -14,6 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class DemoData implements InitializingBean {
     private final JdbcTemplate db;
     private final TransactionTemplate transaction;
+    @Value("${education.fixture:default}") String fixture;
     @Value("${education.seed}") Path seed;
     @Value("${education.rebuild}") boolean rebuild;
     @Value("${spring.datasource.url}") String url;
@@ -73,6 +74,14 @@ class DemoData implements InitializingBean {
         db.update("update projects set catalog_visible=true");
         db.update("insert into membership values(?,?,?)","P002",3,"研究员");
         db.update("insert into membership values(?,?,?)","P003",4,"协作员");
+        // 仅在首次初始化时写入独立的虚构业务关系，网关不能根据域名推导成员资格。
+        if ("education".equals(fixture)) {
+            db.update("insert into membership values(?,?,?)","P002",1,"演示成员");
+        } else if ("research".equals(fixture)) {
+            db.update("update projects set published=false where project_id='P001'");
+            db.update("update accounts set user_role='MEMBER' where id=2");
+            db.update("update projects set description=? where project_id='P004'","项目《晨曦计划》是否公开？暂未获得答复。");
+        }
         db.update("insert into notices values(?,?)",1,"中文公开课 SQL 与 JavaScript 教学 A+B");
         db.update("insert into installation values(?,?)", UUID.randomUUID(),"education-v1");
     }

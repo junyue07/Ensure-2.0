@@ -21,7 +21,7 @@ public final class UpstreamClient {
 
     public UpstreamClient(ProxyConfig config, ConnectionProvider pool) {
         this.config = config;
-        client = HttpClient.create(pool)
+        client = com.ensure.proxy.config.SiteTls.secure(HttpClient.create(pool),config,false)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, config.connectTimeoutMs())
                 .responseTimeout(Duration.ofMillis(config.responseTimeoutMs()))
                 .disableRetry(true).followRedirect(false).compress(false);
@@ -40,7 +40,8 @@ public final class UpstreamClient {
             headers.remove("Cookie").remove("Authorization");
             headers.set("X-Upstream-Key", config.serviceKey().value());
         }
-        headers.set("Host", config.upstreamHost() + ":" + config.upstreamPort());
+        headers.remove("Forwarded").remove("X-Forwarded-Host").remove("X-Forwarded-Proto");
+        headers.set("Host", config.authority());
         headers.set("Accept-Encoding", "identity");
         headers.set("X-Request-Id", exchange.requestId);
         headers.set("Content-Length", body.length);
@@ -63,6 +64,18 @@ public final class UpstreamClient {
                 .single()
                 // 除读空闲超时外，还要限制持续缓慢分块时的总等待时间。
                 .timeout(Duration.ofMillis((long) config.connectTimeoutMs() + config.responseTimeoutMs()))
+                .doOnSuccess(reply -> {
+                    if (config.transport()!=null) {
+                        config.transport().forwarded.increment();
+                        if (reply.status()>=500) config.transport().upstreamErrors.increment();
+                    }
+                })
+                .doOnError(error -> {
+                    if (config.transport()!=null) {
+                        config.transport().upstreamErrors.increment();
+                        config.transport().failure(error);
+                    }
+                })
                 .onErrorMap(ProxyFailure::upstream);
     }
 }

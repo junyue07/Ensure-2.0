@@ -82,7 +82,7 @@ public final class WafRequestFilterAdapter implements RequestFilter {
     private ProxyResponse inspect(ProxyExchange exchange, byte[] body) {
         total.increment();
         // 本次检测从封禁检查到最后一条规则始终持有同一个已发布版本。
-        var active = chain.active();
+        var active = exchange.snapshot==null ? chain.active() : exchange.snapshot.active();
         if (active.traffic().isBanned(exchange.clientIp)) return denied(exchange);
         if (body.length > SecurityRequestContext.MAX_BODY_BYTES) {
             throw new ProxyFailure(ProxyFailure.Error.REQUEST_SIZE);

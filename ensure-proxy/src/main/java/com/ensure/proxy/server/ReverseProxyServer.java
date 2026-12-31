@@ -20,12 +20,22 @@ public final class ReverseProxyServer implements AutoCloseable {
     private final ConnectionProvider pool = ConnectionProvider.create("fixed-upstream");
     private final DefaultChannelGroup clients = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE, true);
     private final Phaser inFlight = new Phaser(1);
+    private final ProxyHandler handler;
     private final DisposableServer server;
     private volatile boolean stopping;
 
     public ReverseProxyServer(ProxyConfig config, List<RequestFilter> requests, List<ResponseFilter> responses) {
+        this(config,requests,responses,null);
+    }
+
+    public ReverseProxyServer(ProxyConfig config, List<RequestFilter> requests, List<ResponseFilter> responses,
+                              com.ensure.proxy.config.RuleReloadService rules) {
         try {
-            var handler = new ProxyHandler(config, new UpstreamClient(config, pool), requests, responses);
+            handler = new ProxyHandler(config, new UpstreamClient(config, pool), requests, responses,rules);
+            if (config.transport()!=null) {
+                server=null;
+                return;
+            }
             server = HttpServer.create().host(config.host()).port(config.port()).forwarded(false)
                     .doOnConnection(connection -> clients.add(connection.channel()))
                     .handle((request, response) -> {
@@ -37,6 +47,8 @@ public final class ReverseProxyServer implements AutoCloseable {
             throw failure;
         }
     }
+
+    public ProxyHandler handler() { return handler; }
 
     public int port() {
         return server.port();
@@ -51,7 +63,7 @@ public final class ReverseProxyServer implements AutoCloseable {
     public synchronized void close() {
         if (stopping) return;
         stopping = true;
-        server.disposeNow();
+        if (server!=null) server.disposeNow();
         try {
             inFlight.awaitAdvanceInterruptibly(inFlight.arriveAndDeregister(), 10, TimeUnit.SECONDS);
         } catch (InterruptedException interrupted) {

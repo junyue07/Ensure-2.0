@@ -47,6 +47,13 @@ public final class AiDispatcher implements ModelDetector, AutoCloseable {
     private volatile boolean stopping, closeTimeout, released;
 
     public AiDispatcher(AiConfig config, Backend backend) {
+        this(config,backend,"single");
+    }
+
+    private final String siteId;
+
+    public AiDispatcher(AiConfig config, Backend backend, String siteId) {
+        this.siteId=siteId;
         this.config = config;
         this.backend = Objects.requireNonNull(backend);
         timer.setRemoveOnCancelPolicy(true);
@@ -129,7 +136,7 @@ public final class AiDispatcher implements ModelDetector, AutoCloseable {
                     long end = System.nanoTime();
                     inferenceTime.add(end - before);
                     if (Boolean.getBoolean("ensure.timings"))
-                        LoggerFactory.getLogger(AiDispatcher.class).info("inferenceUs={}",(end-before)/1000);
+                        LoggerFactory.getLogger(AiDispatcher.class).info("siteId={} inferenceUs={}",siteId,(end-before)/1000);
                     // 只统计越过截止时间后，后端仍实际占用工作线程的时长。
                     long late = end - start - MILLISECONDS.toNanos(config.timeoutMs());
                     if (late > 0) {

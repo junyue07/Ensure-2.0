@@ -46,6 +46,9 @@ class MaskingIntegrationTest {
     @TempDir Path temp;
     private Path path;
     private DisposableServer origin;
+    private final CompletableFuture<Void> upstreamGate=new CompletableFuture<>();
+    private final CountDownLatch atOrigin=new CountDownLatch(1);
+    private volatile boolean holdResponse;
     private ProxyConfig config;
     private ProxyApplication app;
     private ObjectNode fixture;
@@ -72,7 +75,10 @@ class MaskingIntegrationTest {
                 }
             }
             bindings.put(req.requestHeaders().get("X-Request-Id"), Map.copyOf(refs));
-            return res.header("Content-Type", "application/json").sendString(Mono.just(fixture.toString()));
+            atOrigin.countDown();
+            var response=Mono.just(fixture.toString());
+            return res.header("Content-Type", "application/json").sendString(
+                    holdResponse ? Mono.fromFuture(upstreamGate).then(response) : response);
         }).bindNow();
         var example = ProxyConfig.load("../config/proxy-masking.example.properties");
         assertEquals(Path.of("config/masking-policies.json").toAbsolutePath(), example.maskingPath());
@@ -283,6 +289,24 @@ class MaskingIntegrationTest {
             who.set(persona);
             for (var row : request(200).at("/data/projects")) assertEquals(HIDDEN, row.get("description").asText());
         }
+    }
+
+    @Test void requestPinsPolicyBeforeUpstreamResponds() throws Exception {
+        for (var row:projects(2)) ((ObjectNode)row).put("description",MIXED);
+        ordinary();
+        holdResponse=true;
+        try (var pool=Executors.newSingleThreadExecutor()) {
+            var first=pool.submit(()->request(200));
+            try {
+                assertTrue(atOrigin.await(3,SECONDS));
+                replace(policy(2,"ENTITY_ONLY").toString());
+                await(()->app.maskingStatus().version()==2);
+            } finally {
+                upstreamGate.complete(null);
+            }
+            assertEquals(HIDDEN,first.get(3,SECONDS).at(DESC).asText());
+        }
+        assertEquals(MIXED.replace("student@", "s***@"),request(200).at(DESC).asText());
     }
 
     @Test void inFlightArrayUsesOneVersionWhileTextModeChanges() throws Exception {
