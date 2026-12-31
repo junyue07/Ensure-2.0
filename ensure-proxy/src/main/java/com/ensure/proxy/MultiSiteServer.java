@@ -96,6 +96,7 @@ public final class MultiSiteServer implements AutoCloseable {
                 listeners.add(listener(config.httpsPort(),true).secure(ssl).bindNow());
             }
             if (config.httpPort()!=0) listeners.add(listener(config.httpPort(),false).bindNow());
+            byId.values().forEach(e->e.app.bound());
             LOG.info("sites={} version={} http={} https={}",byId.keySet(),config.version(),config.httpPort(),config.httpsPort());
         } catch (IOException | RuntimeException | Error failed) {
             close();

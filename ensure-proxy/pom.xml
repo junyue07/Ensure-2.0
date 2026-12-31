@@ -18,6 +18,10 @@
     <dependencies>
         <dependency>
             <groupId>com.ensure</groupId>
+            <artifactId>ensure-config</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.ensure</groupId>
             <artifactId>ensure-inference</artifactId>
             <scope>${inference.scope}</scope>
             <optional>true</optional>

@@ -1,0 +1,106 @@
+# Ensure Console REST 契约（13A）
+
+前缀 `/api/admin`，30 个 HTTP 方法与路径组合（含两组同义查询）。UTF-8 JSON。客户端使用同源请求、携带会话 Cookie，禁用缓存。不将凭据、令牌、配置详情或原始错误写入日志或本地持久化。服务器生成 `X-Request-Id`，与响应体对应。
+
+```json
+{"code":0,"message":"success","data":{"items":[],"total":0,"page":1,"pageSize":20},"requestId":"…"}
+```
+
+成功一般 HTTP 200，空返回为 `data:null`。提交成功为 HTTP 202、`code:0`、`message:"AWAITING_PROXY"`。失败 `code` 为 HTTP 状态整数，`message` 为机器可读错误名。时间为 Unix 毫秒，ID 中管理员和审计流水使用数字，版本为正整数，草稿、历史及发布 ID 使用 UUID 字符串。详情仅在经过验证的规则与脱敏文档上提供 `content`，站点信息不返回服务凭据、密钥、账号摘要和配置文件路径。
+
+分页用 `?page=1&pageSize=20`，页码 1–100000，每页 1–100。服务端固定排序，拒绝 `sort`。用户按 ID、站点按站点标识升序，其他列表最近优先。分页返回如上，以下表格以「页」标注。
+
+## 认证与授权
+
+服务端会话 `ENSURE_CONSOLE`，HttpOnly、SameSite=Strict、Path=/api/admin，闲置 20 分钟过期。登录前 GET 获取 CSRF，将 `data.token` 放入 `data.header` 指定的请求头（`X-CSRF-TOKEN`）。所有写操作含登录、注销都需要它。登录成功轮换会话 ID 并清除旧令牌，须重新 GET。注销或改密后重新建立会话。登录和改密共用每分钟 20 次的进程级上限。
+
+所有角色可读站点、配置和审计（SITE_READ、CONFIG_READ、AUDIT_READ）。AUDITOR 只能读和管理自身会话、密码。SECURITY_ADMIN 和 SUPER_ADMIN 另有 CONFIG_EDIT、CONFIG_PUBLISH、CONFIG_ROLLBACK，范围为全部受管站点。只有 SUPER_ADMIN 具备 ADMIN_MANAGE。下表「读、编辑、发布、回滚、管理」对应上述权限，认证类接口另标。请求字段均为必填，未列出时无需正文。
+
+|方法和路径|权限|请求 JSON 字段|data|
+|---|---|---|---|
+|GET /auth/csrf|匿名|—|header, token|
+|POST /auth/login|匿名 + CSRF|username, password|user, permissions|
+|GET /auth/me|登录|—|user, permissions|
+|POST /auth/logout|登录|—|null|
+|PUT /auth/password|登录|currentPassword, newPassword|null|
+|GET /users|管理|—|用户页|
+|POST /users|管理|username, displayName, role, password|null|
+|PUT /users/{id}|管理|enabled 布尔值, role, version|null|
+
+`user` 含 id、username、displayName、role、version。permissions 为字符串数组。用户页各行使用 display_name，另有 enabled、last_login_at。用户名 3–48 位，英文字母开头，其余可用英文字母、数字、下划线与连字符。显示名 1–80 字符，口令 14–128 字符。不能禁用或降级最后一个可用超级管理员。
+
+## 站点、配置和审计
+
+|方法和路径|权限|请求|data|
+|---|---|---|---|
+|POST /config/import|编辑|无路径参数|imported 新站点数|
+|GET /sites|读|—|站点页|
+|GET /sites/{site}|读|—|站点|
+|GET /sites/{site}/configs|读|—|配置状态数组|
+|GET /sites/{site}/status|读|—|同上|
+|GET /sites/{site}/configs/{type}|读|—|单项配置状态|
+|GET /overview|读|—|概览|
+|GET /system/status|读|—|同上|
+|GET /operations|读|可选查询 siteId|操作页|
+|GET /publications|读|可选查询 siteId|发布页|
+|GET /publications/{id}|读|—|发布记录|
+
+- `site` 使用 site_id。站点含 id、site_id、name、enabled、domains、upstream、auth_mode（REMOTE / LOCAL / PASSTHROUGH）、ai、source（指纹）、routes、created_at、updated_at、version。domains、routes 是逗号分隔字符串。
+- 配置状态含历史摘要、confirmed_version、matchesDisk、state（ONLINE / UNKNOWN）。可用时另有 diskSha256、diskVersion、updatedAt、receipt。来源异常可见 sourceError。receipt 包含 siteId、configType、instanceId、pid、startedAt、pathHash、loadedVersion、loadedSha256、lastAttemptVersion、lastAttemptSha256、result、attemptedAt、updatedAt、errorCode。没有新鲜回执时不要以 confirmed_version 展示在线。
+- 概览含 startedAt、database、siteCount、configs（按站点标识映射到配置状态数组）、pending（未决数）、latest、failures（最近发布及失败各最多 5 条）。
+- 操作含 id、admin_id、username、operation、object_id、site_id、result（HTTP 状态）、created_at、request_id、summary。匿名操作及未关联对象可为 null。
+- 发布含 publish_id、site_id、config_type、revision_id、target_version、sha256、previous_version、operation（PUBLISH / ROLLBACK）、status、created_at、applied_at、error_code、actor、draft_id、instance_id。applied_at、error_code、draft_id、instance_id 可为空。
+
+## 草稿及发布
+
+|方法和路径|权限|请求|data|
+|---|---|---|---|
+|POST /sites/{site}/drafts|编辑|type|草稿详情|
+|GET /sites/{site}/drafts|读|—|草稿摘要页|
+|GET /drafts/{id}|读|—|草稿详情|
+|PUT /drafts/{id}|编辑|version, content|草稿详情|
+|DELETE /drafts/{id}?version=N|编辑|查询版本|null|
+|POST /drafts/{id}/validate|编辑|version|草稿详情|
+|GET /drafts/{id}/diff|读|—|base 历史摘要及 changes，按顶层字段映射到 [原值,新值]|
+|POST /drafts/{id}/publish|发布|version, note|发布记录|
+|GET /sites/{site}/revisions|读|—|历史摘要页|
+|GET /revisions/{id}|读|—|历史详情|
+|POST /revisions/{id}/rollback|回滚|version, note|发布记录|
+
+- type 为 `SECURITY_RULES` 或 `MASKING_POLICIES`。草稿摘要含 draft_id、site_id、config_type、base_version、sha256、validated、actor、updated_at、version。详情增加 creator、created_at、content。content 为序列化后的 **JSON 字符串**，UTF-8 上限 256 KiB，内部 version 保持 base_version。
+- 保存与校验都递增草稿 version。编辑后 validated 重置，显式校验通过后使用最新草稿 version 发布。note 为 1–160 字符非空说明。
+- 历史摘要含 revision_id、site_id、config_type、version、sha256、source_version、created_at、actor、note、item_count。详情增加 content。回滚 URL 用目标历史 ID，请求 version 使用当前管理配置版本。回滚创建新版本。
+- 提交后用 publish_id 轮询详情。PENDING 表示登记意图，WRITTEN 表示文件已写，UNCONFIRMED 表示尚不能确认，可继续查询。APPLIED 才是代理已加载，REJECTED 表示拒绝并恢复，FAILED 表示写入失败或中断。参见[恢复流程](config-publication.md)。
+
+## 错误处理
+
+|HTTP|常见 message 及措施|
+|---|---|
+|400|INVALID_REQUEST、PAGINATION、PASSWORD_POLICY、NOTE_REQUIRED、SOURCE_DENIED，检查输入|
+|401|LOGIN_FAILED、UNAUTHENTICATED，重新获取 CSRF 和登录|
+|403|FORBIDDEN、CSRF，核查权限和令牌|
+|404 / 405 / 415|NOT_FOUND、METHOD、MEDIA_TYPE|
+|409|CONFLICT、STALE_DRAFT、VERSION_MANAGED、PUBLICATION_OPEN、NO_CHANGE、LAST_SUPER_ADMIN、DISK_CHANGED、PROXY_DRIFT、NOT_RELOADABLE，刷新状态，禁止盲目重试|
+|413 / 422|TOO_LARGE、INVALID_SOURCE、INVALID_CONFIG、VALIDATION_REQUIRED|
+|429|LOGIN_LIMIT，等待窗口恢复|
+|500 / 503|INTERNAL、DATABASE_UNAVAILABLE、WRITE_FAILED，最后一种可在 data 取得失败发布记录|
+
+## 可执行示例
+
+在已执行 Init、Start 的演示目录使用 PowerShell 7。普通独立部署将读取本地凭据的那行替换为 `$secret=Read-Host 'console' -AsSecureString`。首次部署在登录后调用导入。完整发布示例见 [admin_demo.py](../scripts/admin_demo.py) 的 Console 和 demonstrate。
+
+```powershell
+$api='http://127.0.0.1:18090/api/admin'
+$secret=(Import-Clixml runtime/console-demo/clients.xml)['console']
+$csrf=(Invoke-RestMethod "$api/auth/csrf" -SessionVariable web).data
+$body=@{username='console';password=[Net.NetworkCredential]::new('',$secret).Password} | ConvertTo-Json
+try {
+  (Invoke-RestMethod "$api/auth/login" -Method Post -WebSession $web -Headers @{$csrf.header=$csrf.token} -ContentType 'application/json' -Body $body).data.user | Format-List
+} finally { Remove-Variable body,secret }
+$csrf=(Invoke-RestMethod "$api/auth/csrf" -WebSession $web).data
+$headers=@{$csrf.header=$csrf.token}
+(Invoke-RestMethod "$api/config/import" -Method Post -WebSession $web -Headers $headers).data | Format-List
+(Invoke-RestMethod "$api/sites/education/status" -WebSession $web).data | Format-List config_type, version, confirmed_version, diskVersion, state
+Invoke-RestMethod "$api/auth/logout" -Method Post -WebSession $web -Headers $headers
+Remove-Variable headers,csrf,web
+```

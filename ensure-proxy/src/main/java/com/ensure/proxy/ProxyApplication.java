@@ -96,6 +96,7 @@ public final class ProxyApplication implements AutoCloseable {
             List<RequestFilter> requests = remote!=null ? List.of(new CustomerSessionFilter(config.remote()),adapter)
                     : auth == null ? List.of(adapter) : List.of(auth, adapter);
             server = new ReverseProxyServer(config, requests, responses,rules);
+            if (config.transport()==null) rules.bound();
         } catch (IOException | RuntimeException | Error failure) {
             closeServices();
             throw failure;
@@ -147,6 +148,7 @@ public final class ProxyApplication implements AutoCloseable {
         }
     }
 
+    void bound() { rules.bound(); }
     com.ensure.proxy.handler.ProxyHandler handler() { return server.handler(); }
 
     public int port() { return server.port(); }

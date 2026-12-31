@@ -105,14 +105,15 @@ spring.datasource.url=jdbc:h2:file:./local/catalog;TRACE_LEVEL_FILE=0
 
 def configure(mode="F", fault=""):
     check(not state("proxy"), "stop proxy before changing settings")
-    sites = json.loads(load("config/sites.example.json"))
+    prefix = LOCAL.relative_to(ROOT).as_posix()
+    sites = json.loads(load("config/sites.example.json").replace("config/local/multisite", prefix))
     if mode in ("A", "B", "one"):
         sites["sites"] = sites["sites"][:1]
     if mode == "A":
         sites.update(redirect=False, httpsPort=0)
     for entry in sites["sites"]:
         site = entry["siteId"]
-        local = f"config/local/multisite/{site}"
+        local = f"{prefix}/{site}"
         remote = mode in ("E", "F", "one", "mixed")
         ai = remote and mode != "E" and not (mode == "mixed" and site == B)
         scheme = "http" if mode == "A" else "https"
@@ -148,7 +149,7 @@ def configure(mode="F", fault=""):
                      .replace("config/local/education/origin.key", local+"/origin.key")
                      .replace("config/masking-education-remote.example.json", local+"/mask.json"))
         if site == A:
-            other = "config/local/multisite/research/"
+            other = prefix+"/research/"
             if fault == "auth":
                 entry["authorizationCa"] = other+"ca.pem"
             if fault == "trust":
@@ -194,7 +195,7 @@ def request(site, path="/health", headers=None, body=None, expected=200, conn=No
         return base.call(site, path, headers, body, expected, client)
 
 
-def launch(service, mode="F", fault=""):
+def launch(service, mode="F", fault="", *, managed=False):
     proxy = service == "proxy"
     free(*(["proxy", "http"] if proxy else [service]))
     run = secrets.token_hex(16)
@@ -203,9 +204,12 @@ def launch(service, mode="F", fault=""):
     options = ["java", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"]
     env = dict(os.environ)
     if proxy:
-        configure(mode, fault)
+        if managed:
+            options += [f"-Densure.status={LOCAL / 'status'}"]
+        else:
+            configure(mode, fault)
         cwd = ROOT
-        options += [f"-Dproxy.stopFile={signal}", "-Densure.timings=true", "-jar", JAR, "--sites", SETTINGS]
+        options += [f"-Dproxy.stopFile={signal}", "-Densure.timings=true", "-jar", JAR, "--sites", str(LOCAL / "sites.json") if managed else SETTINGS]
         env.update(DJL_OFFLINE="true", RUST_FLAVOR="cpu", DJL_CACHE_DIR=str(CACHE))
     else:
         cwd = LOCAL / service

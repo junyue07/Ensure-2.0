@@ -46,6 +46,10 @@ secrets/
 id_rsa
 id_ed25519
 # 本地数据与权重
+/runtime/
+/ensure-admin/runtime/
+*.mv.db
+*.trace.db
 data/private/
 weights/
 checkpoints/

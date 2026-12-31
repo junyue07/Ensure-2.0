@@ -18,7 +18,8 @@ class AdminApplicationTest {
     void startsHttpServerAndClosesContext() throws Exception {
         // 只监听本机随机端口，避免占用开发环境的固定端口。
         var context = SpringApplication.run(AdminApplication.class,
-                "--server.address=127.0.0.1", "--server.port=0");
+                "--server.address=127.0.0.1", "--server.port=0",
+                "--spring.datasource.url=jdbc:h2:mem:startup;DATABASE_TO_LOWER=TRUE");
         try (context; var client = HttpClient.newHttpClient()) {
             var web = assertInstanceOf(ServletWebServerApplicationContext.class, context);
             int port = web.getWebServer().getPort();

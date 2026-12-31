@@ -12,6 +12,7 @@
     <modules>
         <module>ensure-contracts</module>
         <module>ensure-engine</module>
+        <module>ensure-config</module>
         <module>ensure-proxy</module>
         <module>ensure-admin</module>
         <module>ensure-inference</module>
@@ -52,6 +53,11 @@
             <dependency>
                 <groupId>com.ensure</groupId>
                 <artifactId>ensure-inference</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.ensure</groupId>
+                <artifactId>ensure-config</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

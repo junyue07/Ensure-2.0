@@ -1,5 +1,20 @@
 # Ensure-WAF 2.0 架构
 
+## 13A 独立管理后端
+
+```mermaid
+flowchart LR
+    O[管理员] -->|会话和 CSRF| A[Ensure Console]
+    A <--> D[(独立 H2 文件库)]
+    A -->|原子替换| F[分站规则和脱敏 JSON]
+    F -->|轮询校验| P[代理不可变快照]
+    P -->|加载结果和心跳| R[分站回执]
+    R -->|核对版本和摘要| A
+    B[客户请求] --> P --> U[客户系统]
+```
+
+只有管理端访问管理库。代理按站点和类型独立发布快照，管理端停止不影响既有防护。状态文件由代理后台线程写入。管理账号、代理本地用户和客户账号各自管理会话，管理角色不授予客户数据权限。详见[版本与故障恢复](config-publication.md)。
+
 ## 12C 多站点入口
 
 ```mermaid
@@ -56,7 +71,7 @@ flowchart LR
 
 客户工程单独构建，不属于根 Maven 反应堆。模式 A 由客户会话决定业务权限。模式 B 的身份与资源权限来自网关本地配置，读到的原始行仅用于本次响应，不回写客户库。[部署细节及限制](education-integration.md)。
 
-## 阶段 11D 已实现的 Maven 依赖
+## 阶段 13A 已实现的 Maven 依赖
 
 11D 保留原模块依赖。启用[本地认证](auth.md)后，AuthFilter 首先处理本地认证接口，业务请求检查路由权限并将不可变身份绑定到本次 ProxyExchange。随后执行原 WAF 检测并转发。JsonResponseFilter 从同一棵响应树读取项目 ID，按可信目录生成本响应专用的 AuthorizationContextProvider，交给现有逐记录授权和脱敏流程。身份与模型输入分离，授权事件和字段审计用代理生成的 requestId 关联。
 
@@ -71,7 +86,11 @@ flowchart LR
     P --> L[SLF4J API 和 Simple]
     E --> C
     A[ensure-admin] --> C
-    A --> W[Spring Boot Web]
+    A --> W[Spring Boot Web / Security / JDBC / H2]
+    A --> F[ensure-config]
+    P --> F
+    F --> E
+    F --> J
     I[ensure-inference] --> C
     I --> J
     I --> O[ONNX Runtime CPU]
@@ -139,7 +158,7 @@ RuleRepository 通过一个原子引用发布规则快照与 TrafficControl。�
 
 ## 总体架构计划
 
-下图是目标运行关系。代理已在进程内调用安全引擎及可选模型。管理端未与代理联通，审计存储尚未接入。
+下图是目标运行关系。代理已在进程内调用安全引擎及可选模型。管理端已通过本地文件发布配置并接收回执。管理操作写入 H2，代理安全事件仍使用本地日志。
 
 ```mermaid
 flowchart LR

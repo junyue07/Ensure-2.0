@@ -4,6 +4,12 @@
 
 目标是面向教育科研场景的轻量级应用层安全防护网关。旧方案的代理、业务模型和外部服务耦合，难以单独验证一次响应如何被处理。新版从独立工程开始，先固定模块边界，再逐步加入代理、识别和脱敏。资源节省和模型效果有待实验验证。
 
+## 阶段 13A
+
+[Ensure Console 操作](docs/admin.md) · [管理 API](docs/admin-api.md) · [配置发布与恢复](docs/config-publication.md)
+
+在下方 12C 环境中停止原演示后，用 PowerShell 7.2+ 执行 `.\scripts\admin-demo.ps1`。它构建并启动独立管理端、代理和两个客户进程，演示规则及脱敏策略的真实发布与回滚。运行数据保存在本地 `runtime/console-demo`。执行 `.\scripts\admin-demo.ps1 Stop` 关闭。管理端默认仅监听 127.0.0.1:18090，业务请求无需调用管理端。
+
 ## 阶段 12C
 
 [多站点操作与实测](docs/multisite.md) · [TLS 证书与信任配置](docs/tls.md) · [示例清单](config/sites.example.json)
@@ -64,7 +70,8 @@ java -jar ensure-proxy/target/ensure-proxy-2.0.0-SNAPSHOT.jar config/proxy-educa
 | ensure-contracts | 规则、安全事件、候选文本、敏感实体与脱敏决策 | 公共配置与更多跨模块契约 |
 | ensure-engine | 请求检测、限流封禁、批量字段处理、实体合并和属性脱敏决策 | 业务授权适配 |
 | ensure-proxy | HTTP 代理、本地认证与会话、异步过滤链、审计、JSON 字段处理及有界推理调度 | 外部事件发布 |
-| ensure-admin | Spring Boot Web 应用与 JUnit 启停测试 | 用户、权限、规则、策略、审计和统计 |
+| ensure-config | 共享站点配置解析、规则与策略校验、回执契约 | 保持管理端与代理校验一致 |
+| ensure-admin | 独立管理员会话、角色、配置历史、发布回滚及操作审计 | 管理界面 |
 | [ensure-inference](ensure-inference/README.md) | 本地 CPU ONNX 级联推理、命令行演示及跨语言复验 | 持续验证部署一致性 |
 
 ## 环境及构建

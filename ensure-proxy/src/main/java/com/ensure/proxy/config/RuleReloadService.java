@@ -43,6 +43,33 @@ public final class RuleReloadService implements AutoCloseable {
     }
 
     private final String siteId;
+    private static final String INSTANCE=java.util.UUID.randomUUID().toString();
+    private final String statusRoot=System.getProperty("ensure.status","");
+    private volatile boolean bound;
+
+    /** 仅由已成功监听的正式入口开启。回执与热更新在同一后台线程顺序执行。 */
+    public void bound() {
+        // 冷启动首次确认不能早于监听就绪。
+        rules.attemptedAt=System.currentTimeMillis();
+        if (masking!=null) masking.attemptedAt=rules.attemptedAt;
+        bound=true;
+    }
+
+    private byte[] initial(Path path, HotConfig type) throws IOException {
+        byte[] disk=HotConfig.read(path);
+        if (statusRoot.isBlank()) return disk;
+        HotConfig.Receipt last;
+        try { last=HotConfig.receiptAt(type.receipt(Path.of(statusRoot),siteId)); }
+        catch (Exception missing) { return disk; }
+        // 管理端离线期间若重启，已明确拒绝的原文件只能使用摘要匹配的上一份有效内容。
+        if ("REJECTED".equals(last.result()) && last.pathHash().equals(HotConfig.pathHash(path))
+                && last.lastAttemptSha256().equals(HotConfig.hash(disk))) {
+            byte[] backup=HotConfig.read(path.resolveSibling(path.getFileName()+".previous"));
+            if (!last.loadedSha256().equals(HotConfig.hash(backup))) throw new IOException("上次有效配置不匹配");
+            return backup;
+        }
+        return disk;
+    }
 
     public RuleReloadService(RuleFileConfig config, Path maskingPath, ResponsePolicy response, boolean aiEnabled,
                              String siteId) throws IOException {
@@ -50,7 +77,7 @@ public final class RuleReloadService implements AutoCloseable {
         this.aiEnabled = aiEnabled;
         final RuleRepository repository;
         try {
-            byte[] initial = JsonRuleLoader.read(config.path());
+            byte[] initial = initial(config.path(),HotConfig.SECURITY_RULES);
             var policy = JsonRuleLoader.parse(initial);
             repository = new RuleRepository(policy.version(), policy.rules(), policy.rateLimit(), policy.ban());
             rules = new WatchedFile("rules", config.path(), initial, policy.version(), repository.current().enabledCount(),
@@ -65,7 +92,7 @@ public final class RuleReloadService implements AutoCloseable {
         chain = SecurityFilterChain.standard(repository);
         if (maskingPath != null) {
             try {
-                byte[] initial = JsonRuleLoader.read(maskingPath);
+                byte[] initial = initial(maskingPath,HotConfig.MASKING_POLICIES);
                 var loaded = publishMask(initial, response);
                 masking = new WatchedFile("masking", maskingPath, initial, loaded.version(), loaded.count(),
                         bytes -> publishMask(bytes, response));
@@ -75,10 +102,15 @@ public final class RuleReloadService implements AutoCloseable {
         } else {
             masking = null;
         }
-        if (config.reloadEnabled()) {
+        if (config.reloadEnabled() || !statusRoot.isBlank()) {
             scheduler = Executors.newSingleThreadScheduledExecutor(
                     Thread.ofPlatform().name("ensure-rule-reload").daemon(true).factory());
-            scheduler.scheduleWithFixedDelay(() -> {
+            if (!statusRoot.isBlank()) scheduler.scheduleWithFixedDelay(()->{
+                if (!bound) return;
+                rules.report();
+                if (masking!=null) masking.report();
+            },250,1500,TimeUnit.MILLISECONDS);
+            if (config.reloadEnabled()) scheduler.scheduleWithFixedDelay(() -> {
                 rules.checkForChanges();
                 if (masking != null) masking.checkForChanges();
             }, config.reloadIntervalMs(), config.reloadIntervalMs(), TimeUnit.MILLISECONDS);
@@ -88,25 +120,7 @@ public final class RuleReloadService implements AutoCloseable {
     }
 
     private Loaded publishMask(byte[] candidate, ResponsePolicy response) throws IOException {
-        var next = JsonRuleLoader.parseMasking(candidate, response);
-        var old = currentMask.get();
-        for (var route : next.textPaths().entrySet()) {
-            for (var path : route.getValue()) {
-                var source = next.source(route.getKey(), path);
-                if (!aiEnabled && source != MaskingPolicySnapshot.Source.RULE_ONLY) {
-                    throw new IOException("配置了模型字段但未开启 AI");
-                }
-                if (old != null && source != old.source(route.getKey(), path)
-                        && source != MaskingPolicySnapshot.Source.HYBRID) {
-                    throw new IOException("热更新不得移除已有识别来源");
-                }
-            }
-        }
-        if (old != null && next.version() <= old.version()) throw new IllegalArgumentException("脱敏版本必须递增");
-        // 路径集合已与启动配置逐项核对。还要禁止热更新移除类型约束或把整字段改为自由文本。
-        if (old != null && !old.fields().equals(next.fields())) {
-            throw new IllegalArgumentException("变更保护字段类型或分类需要重启");
-        }
+        var next = HotConfig.mask(candidate,response,aiEnabled,currentMask.get());
         int enabled = next.enabled() ? (int) next.policies().stream().filter(p -> p.enabled()).count() : 0;
         currentMask.set(next);
         LOG.info("siteId={} 脱敏配置 version={} freeTextMode={}", siteId,next.version(), next.freeTextMode());
@@ -141,12 +155,32 @@ public final class RuleReloadService implements AutoCloseable {
         private final Loader loader;
         private volatile Status status;
         private byte[] observed;
+        private String loaded, attempted, result="APPLIED", error="";
+        private volatile long attemptedAt;
+        private long attemptVersion;
+
+        private void report() {
+            if (statusRoot.isBlank() || !bound) return;
+            try {
+                var kind=name.equals("rules") ? HotConfig.SECURITY_RULES : HotConfig.MASKING_POLICIES;
+                var process=ProcessHandle.current();
+                var data=new HotConfig.Receipt(siteId,kind,INSTANCE,process.pid(),
+                        process.info().startInstant().orElseThrow().toEpochMilli(),HotConfig.pathHash(path),
+                        status.version(),loaded,attemptVersion,attempted,result,attemptedAt,System.currentTimeMillis(),error);
+                HotConfig.write(kind.receipt(Path.of(statusRoot),siteId),data);
+            } catch (Exception unavailable) {
+                LOG.warn("siteId={} 配置回执暂不可写",siteId);
+            }
+        }
 
         WatchedFile(String name, Path path, byte[] initial, long version, int count, Loader loader) {
             this.name = name;
             this.path = path;
             this.loader = loader;
             observed = initial;
+            loaded=attempted=HotConfig.hash(initial);
+            attemptVersion=version;
+            attemptedAt=System.currentTimeMillis();
             status = new Status(version, count, Instant.now(), null, 1, 0);
             logSuccess();
         }
@@ -158,15 +192,42 @@ public final class RuleReloadService implements AutoCloseable {
         /** 比较字节而非时间戳。单个文件失效不影响另一份配置，也不打印配置片段。 */
         void checkForChanges() {
             var old = status;
+            byte[] candidate=null;
             try {
-                byte[] candidate = JsonRuleLoader.read(path);
+                candidate = JsonRuleLoader.read(path);
                 if (Arrays.equals(observed, candidate)) return;
                 observed = candidate;
+                attempted=HotConfig.hash(candidate);
+                attemptedAt=System.currentTimeMillis();
+                attemptVersion=0;
+                // 管理端恢复了相同字节时无需再次发布或降低版本。
+                if (loaded.equals(attempted) && !statusRoot.isBlank()) {
+                    result="APPLIED";
+                    error="";
+                    attemptVersion=old.version();
+                    report();
+                    return;
+                }
+                attemptVersion=HotConfig.object(candidate).get("version").longValue();
                 var next = loader.publish(candidate);
+                attemptedAt=System.currentTimeMillis();
+                loaded=attempted;
+                result="APPLIED";
+                error="";
                 status = new Status(next.version(), next.count(), Instant.now(), old.lastFailure(),
                         old.successes() + 1, old.failures());
                 logSuccess();
+                report();
             } catch (IOException | RuntimeException failed) {
+                if (candidate==null) {
+                    observed=null;
+                    attempted="";
+                    attemptVersion=0;
+                    attemptedAt=System.currentTimeMillis();
+                }
+                result="REJECTED";
+                error=attempted.isEmpty() ? "READ_FAILED" : "INVALID_CONFIG";
+                report();
                 status = new Status(old.version(), old.enabledCount(), old.lastSuccess(), Instant.now(),
                         old.successes(), old.failures() + 1);
                 LOG.warn("siteId={} 配置更新失败 name={} 保留版本 {} 错误类型 {}", siteId,name, old.version(), failed.getClass().getSimpleName());
