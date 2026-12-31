@@ -6,6 +6,7 @@ import com.ensure.engine.masking.PolicyBasedFieldProcessor;
 import com.ensure.proxy.config.ProxyConfig;
 import com.ensure.proxy.config.AuthConfig;
 import com.ensure.proxy.auth.RecordAuthorization;
+import com.ensure.proxy.client.RemoteAuthorizationClient;
 import com.ensure.proxy.config.ResponsePolicy;
 import com.ensure.proxy.context.ProxyExchange;
 import com.ensure.proxy.context.ProxyResponse;
@@ -29,6 +30,7 @@ public final class JsonResponseFilter implements ResponseFilter {
             Pattern.CASE_INSENSITIVE);
     private final ResponsePolicy policy;
     private final AuthConfig auth;
+    private final RemoteAuthorizationClient remote;
     private final int limit;
     private final FieldProcessor processor;
     private final Scheduler workers;
@@ -36,9 +38,16 @@ public final class JsonResponseFilter implements ResponseFilter {
     private final Map<String, List<ProtectionPath>> routes;
 
     public JsonResponseFilter(ProxyConfig config, FieldProcessor processor, Scheduler workers) {
+        this(config,processor,workers,null);
+    }
+
+    public JsonResponseFilter(ProxyConfig config, FieldProcessor processor, Scheduler workers,
+                              RemoteAuthorizationClient remote) {
+        if ((remote!=null)!=(config.remote()!=null)) throw new IllegalArgumentException("缺少匹配的授权客户端");
+        this.remote=remote;
         policy = config.responsePolicy();
         auth = config.auth();
-        if (auth != null && !(processor instanceof PolicyBasedFieldProcessor)) {
+        if ((auth != null || remote!=null) && !(processor instanceof PolicyBasedFieldProcessor)) {
             throw new IllegalArgumentException("认证路由必须使用授权脱敏处理器");
         }
         limit = config.maxResponseSize();
@@ -53,11 +62,19 @@ public final class JsonResponseFilter implements ResponseFilter {
 
     @Override
     public Mono<ProxyResponse> filter(ProxyExchange exchange, ProxyResponse reply) {
+        var bindings=remote==null ? List.<String>of() : reply.headers().getAll("X-Resource-Binding");
+        if (remote!=null) reply.headers().remove("X-Resource-Binding");
         if (!policy.enabled() || reply.localError()) return Mono.just(reply);
         String route = SecurityRequestContext.decodedPath(exchange.rawUri);
         var pointers = routes.get(route);
         if (pointers == null) return Mono.just(reply);
         int status = reply.status();
+        if (remote!=null && (status!=200 || reply.headers().contains("Set-Cookie"))) {
+            org.slf4j.LoggerFactory.getLogger(JsonResponseFilter.class)
+                    .info("requestId={} customerDenied status={}",exchange.requestId,status);
+            return Mono.error(new ProxyFailure(status==401 ? CUSTOMER_AUTH : status==403 ? CUSTOMER_DENIED
+                    : status==400 ? INVALID_INPUT : RESPONSE_PROCESSING));
+        }
         if (HttpMessage.bodyless(exchange.method, status)) {
             return Mono.just(protect(reply, new byte[0]));
         }
@@ -72,10 +89,14 @@ public final class JsonResponseFilter implements ResponseFilter {
                     if (reply.body().length > limit) throw new ProxyFailure(RESPONSE_SIZE);
                     return JsonFieldBatch.parse(mapper, policy, exchange.requestId, pointers, reply.body());
                 }).subscribeOn(workers)
-                .flatMap(batch -> Mono.fromFuture(auth == null
+                .flatMap(batch -> (remote!=null ? remote.authorize(exchange,route,batch.root(),
+                                bindings.size()==1 ? bindings.getFirst() : null)
+                        .flatMap(provider->Mono.fromFuture(((PolicyBasedFieldProcessor)processor)
+                                .process(exchange.requestId,route,batch.items(),provider)))
+                        : Mono.fromFuture(auth == null
                         ? processor.process(exchange.requestId, route, batch.items())
                         : ((PolicyBasedFieldProcessor) processor).process(exchange.requestId, route, batch.items(),
-                            RecordAuthorization.bind(auth, exchange.identity(), route, batch.root())))
+                            RecordAuthorization.bind(auth, exchange.identity(), route, batch.root()))))
                         .switchIfEmpty(Mono.error(() -> new ProxyFailure(RESPONSE_PROCESSING)))
                         .publishOn(workers)
                         .map(results -> {

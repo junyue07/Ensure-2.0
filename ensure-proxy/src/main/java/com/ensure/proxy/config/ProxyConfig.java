@@ -13,12 +13,12 @@ import java.util.Properties;
 public record ProxyConfig(String host, int port, String upstreamHost, int upstreamPort,
                           int connectTimeoutMs, int responseTimeoutMs, int maxRequestSize, int maxResponseSize,
                           RuleFileConfig rules, int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath,
-                          AiConfig ai, AuthConfig auth, ServiceKey serviceKey) {
+                          AiConfig ai, AuthConfig auth, ServiceKey serviceKey, RemoteConfig remote) {
     public ProxyConfig(String host, int port, String upstreamHost, int upstreamPort, int connectTimeoutMs,
                        int responseTimeoutMs, int maxRequestSize, int maxResponseSize, RuleFileConfig rules,
                        int auditQueueCapacity, ResponsePolicy responsePolicy, Path maskingPath, AiConfig ai, AuthConfig auth) {
         this(host, port, upstreamHost, upstreamPort, connectTimeoutMs, responseTimeoutMs, maxRequestSize,
-                maxResponseSize, rules, auditQueueCapacity, responsePolicy, maskingPath, ai, auth, null);
+                maxResponseSize, rules, auditQueueCapacity, responsePolicy, maskingPath, ai, auth, null, null);
     }
 
     public record ServiceKey(String origin, String value) {
@@ -66,7 +66,14 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
     }
 
     public ProxyConfig {
-        if (serviceKey != null && (auth == null || !serviceKey.value().matches("[A-Za-z0-9_-]{43}")
+        if (remote != null) {
+            if (auth!=null || serviceKey==null || maskingPath==null || port==upstreamPort
+                    || !"127.0.0.1".equals(host) || !"127.0.0.1".equals(upstreamHost)
+                    || !serviceKey.origin().equals(remote.origin()) || remote.timeoutMs()>=responseTimeoutMs)
+                throw new IllegalArgumentException("远程授权需要唯一模式、独立回环上游及绑定凭据");
+            remote.validate(responsePolicy);
+        }
+        if (serviceKey != null && ((auth == null && remote == null) || !serviceKey.value().matches("[A-Za-z0-9_-]{43}")
                 || !("http://" + upstreamHost + ":" + upstreamPort).equals(serviceKey.origin()))) {
             throw new IllegalArgumentException("上游凭据要求本地认证、有效密钥和完全匹配的源站");
         }
@@ -124,10 +131,16 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
         var rules = new RuleFileConfig(Path.of(required(props, "rules.path")), reload,
                 number(props, "rules.reload-interval-ms"));
         for (String key : props.stringPropertyNames()) {
-            if (key.startsWith("auth.") && !key.equals("auth.path")) throw new IllegalArgumentException("未知认证配置项");
+            if (key.startsWith("auth.") && !java.util.Set.of("auth.path","auth.mode","auth.remote-path").contains(key))
+                throw new IllegalArgumentException("未知认证配置项");
             if (key.startsWith("ai.") && !key.equals("ai.path")) throw new IllegalArgumentException("未知 AI 配置项");
         }
         var ai = props.containsKey("ai.path") ? JsonRuleLoader.ai(Path.of(required(props, "ai.path"))) : AiConfig.OFF;
+        boolean local=props.containsKey("auth.path");
+        boolean external=props.containsKey("auth.remote-path");
+        String mode=props.getProperty("auth.mode",local ? "LOCAL" : "PASSTHROUGH");
+        if (local && external || !mode.equals(external ? "REMOTE" : local ? "LOCAL" : "PASSTHROUGH"))
+            throw new IllegalArgumentException("认证模式冲突");
         return new ProxyConfig(required(props, "proxy.host"), port, required(props, "upstream.host"),
                 number(props, "upstream.port"), number(props, "proxy.connect-timeout-ms"),
                 number(props, "proxy.response-timeout-ms"), number(props, "proxy.max-request-size"),
@@ -136,7 +149,8 @@ public record ProxyConfig(String host, int port, String upstreamHost, int upstre
                 ResponsePolicy.load(props), props.containsKey("masking.path") ? Path.of(required(props, "masking.path")) : null, ai,
                 props.containsKey("auth.path") ? AuthConfig.file(Path.of(required(props, "auth.path")), AuthConfig.class) : null,
                 props.containsKey("upstream.credential-file")
-                        ? ServiceKey.load(Path.of(required(props, "upstream.credential-file"))) : null);
+                        ? ServiceKey.load(Path.of(required(props, "upstream.credential-file"))) : null,
+                external ? AuthConfig.file(Path.of(required(props,"auth.remote-path")),RemoteConfig.class) : null);
     }
 
     private static String required(Properties props, String key) {

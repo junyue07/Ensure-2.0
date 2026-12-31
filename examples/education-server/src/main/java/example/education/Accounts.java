@@ -13,7 +13,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 final class Accounts {
     private static final List<String> USERS = List.of("student01","teacher01","member01","member02","admin01");
     private static final List<String> ROLES = List.of("STUDENT","TEACHER","MEMBER","MEMBER","ADMIN");
-    record User(int id, String username, String role) {
+    record User(int id, String username, String role, @com.fasterxml.jackson.annotation.JsonIgnore long revision) {
+        User(int id,String username,String role) { this(id,username,role,0); }
         boolean admin() { return role.equals("ADMIN"); }
     }
 
@@ -47,7 +48,7 @@ final class Accounts {
             var hash = item.required("verifier");
             if (salt.binaryValue().length != 16 || hash.binaryValue().length != 32)
                 throw new IOException("账户格式错误");
-            db.update("insert into accounts values(?,?,?,?,?,true)", i+1, USERS.get(i),
+            db.update("insert into accounts(id,username,salt,verifier,user_role,enabled) values(?,?,?,?,?,true)", i+1, USERS.get(i),
                     salt.asText(), hash.asText(), ROLES.get(i));
         }
     }
@@ -64,6 +65,6 @@ final class Accounts {
         byte[] actual = derive(password, decode.decode((String)row.get("salt")));
         if (!MessageDigest.isEqual(actual, decode.decode((String)row.get("verifier")))
                 || !Boolean.TRUE.equals(row.get("enabled"))) return null;
-        return new User((int)row.get("id"),name,(String)row.get("user_role"));
+        return new User((int)row.get("id"),name,(String)row.get("user_role"),(long)row.get("revision"));
     }
 }

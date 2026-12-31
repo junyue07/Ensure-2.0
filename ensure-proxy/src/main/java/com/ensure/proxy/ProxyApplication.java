@@ -6,6 +6,8 @@ import com.ensure.engine.masking.PolicyBasedFieldProcessor;
 import com.ensure.engine.masking.RuleSensitiveDetector;
 import com.ensure.proxy.audit.AsyncAuditPublisher;
 import com.ensure.proxy.auth.AuthFilter;
+import com.ensure.proxy.auth.CustomerSessionFilter;
+import com.ensure.proxy.client.RemoteAuthorizationClient;
 import com.ensure.proxy.filter.RequestFilter;
 import com.ensure.proxy.ai.AiDispatcher;
 import com.ensure.proxy.ai.OnnxBackend;
@@ -33,6 +35,7 @@ public final class ProxyApplication implements AutoCloseable {
     private final ReverseProxyServer server;
     private final AiDispatcher ai;
     private AuthFilter auth;
+    private RemoteAuthorizationClient remote;
     private boolean closed;
 
     public ProxyApplication(ProxyConfig config) throws IOException {
@@ -78,9 +81,11 @@ public final class ProxyApplication implements AutoCloseable {
             if (config.maskingPath() != null) {
                 processor = new PolicyBasedFieldProcessor(rules::maskingSnapshot, provider, new RuleSensitiveDetector(), audit, ai);
             }
+            if (config.remote()!=null) remote=new RemoteAuthorizationClient(config,workers);
             List<ResponseFilter> responses = config.responsePolicy().enabled()
-                    ? List.of(new JsonResponseFilter(config, processor, workers)) : List.of();
-            List<RequestFilter> requests = auth == null ? List.of(adapter) : List.of(auth, adapter);
+                    ? List.of(new JsonResponseFilter(config, processor, workers, remote)) : List.of();
+            List<RequestFilter> requests = remote!=null ? List.of(new CustomerSessionFilter(config.remote()),adapter)
+                    : auth == null ? List.of(adapter) : List.of(auth, adapter);
             server = new ReverseProxyServer(config, requests, responses);
         } catch (IOException | RuntimeException | Error failure) {
             closeServices();
@@ -132,6 +137,7 @@ public final class ProxyApplication implements AutoCloseable {
     public WafRequestFilterAdapter.Stats stats() { return adapter.stats(); }
     public AsyncAuditPublisher.Stats auditStats() { return audit.stats(); }
     public AiDispatcher.Stats aiStats() { return ai == null ? null : ai.stats(); }
+    public RemoteAuthorizationClient.Stats remoteStats() { return remote==null ? null : remote.stats(); }
     public RuleReloadService.Status maskingStatus() { return rules.maskingStatus(); }
     public boolean unban(String clientIp) { return adapter.unban(clientIp); }
 
@@ -152,6 +158,7 @@ public final class ProxyApplication implements AutoCloseable {
     private void closeServices() {
         rules.close();
         if (auth != null) auth.close();
+        if (remote != null) remote.close();
         if (ai != null) {
             ai.close();
             LOG.info("AI 统计 {}", ai.stats());

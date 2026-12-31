@@ -70,6 +70,7 @@ class DemoData implements InitializingBean {
         project("P010","木棉专项","木棉专项目前仅内部传阅。",false);
         project("P011","山雀课题","山雀课题拟在下届年会上首次公开。",false);
         project("P012","暮光工程","暮光工程的公开情况暂无记录。",false);
+        db.update("update projects set catalog_visible=true");
         db.update("insert into membership values(?,?,?)","P002",3,"研究员");
         db.update("insert into membership values(?,?,?)","P003",4,"协作员");
         db.update("insert into notices values(?,?)",1,"中文公开课 SQL 与 JavaScript 教学 A+B");

@@ -128,6 +128,8 @@ public final class AiDispatcher implements ModelDetector, AutoCloseable {
                 } finally {
                     long end = System.nanoTime();
                     inferenceTime.add(end - before);
+                    if (Boolean.getBoolean("ensure.timings"))
+                        LoggerFactory.getLogger(AiDispatcher.class).info("inferenceUs={}",(end-before)/1000);
                     // 只统计越过截止时间后，后端仍实际占用工作线程的时长。
                     long late = end - start - MILLISECONDS.toNanos(config.timeoutMs());
                     if (late > 0) {

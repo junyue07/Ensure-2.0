@@ -4,6 +4,17 @@
 
 目标是面向教育科研场景的轻量级应用层安全防护网关。旧方案的代理、业务模型和外部服务耦合，难以单独验证一次响应如何被处理。新版从独立工程开始，先固定模块边界，再逐步加入代理、识别和脱敏。资源节省和模型效果有待实验验证。
 
+## 阶段 12B
+
+[模式 C 客户会话与远程授权](docs/remote-authorization.md)复用客户登录。在根目录使用 PowerShell 7.2+，需要 JDK 21、已有本地模型及 DJL 缓存。首次运行可用 `.\scripts\education-demo.ps1 -Mode C`。已有 12A 环境需先重新 Build。
+
+```powershell
+.\scripts\education-demo.ps1 Start -Mode C
+.\scripts\education-demo.ps1 Compare -Mode C
+.\scripts\education-demo.ps1 PermissionDemo -Mode C
+.\scripts\education-demo.ps1 Stop
+```
+
 ## 阶段 12A
 
 新增[独立教育科研业务系统](examples/education-server/README.md)及[接入、验证和性能记录](docs/education-integration.md)。两个正式 JAR 分别启动。执行下列命令前，使用 JDK 21 分别在根目录和 examples/education-server 构建，或在根目录运行 `.\scripts\education-demo.ps1 Build` 和首次 `.\scripts\education-demo.ps1 Init` 生成本地账户及密钥。

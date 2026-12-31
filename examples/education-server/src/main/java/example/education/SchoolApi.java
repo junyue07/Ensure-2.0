@@ -30,6 +30,7 @@ class SchoolApi implements WebMvcConfigurer, HandlerInterceptor {
     private final AtomicLong visits = new AtomicLong();
     private final String key;
     private final int ttl;
+    @Value("${education.catalog:false}") boolean catalog;
 
     SchoolApi(JdbcTemplate db, @Value("${education.ttl}") int ttl,
               @Value("${education.internal-key}") String path, @Value("${server.address}") String address)
@@ -75,14 +76,21 @@ class SchoolApi implements WebMvcConfigurer, HandlerInterceptor {
         var session=request.getSession(true);
         session.setMaxInactiveInterval(ttl);
         session.setAttribute("user",user);
+        session.setAttribute("binding",UUID.randomUUID().toString());
         session.setAttribute("csrf",UUID.randomUUID().toString());
         return Result.ok(Map.of("user",user,"csrf",session.getAttribute("csrf")));
     }
 
-    private Accounts.User user(HttpServletRequest request) {
+    Accounts.User user(HttpServletRequest request) {
         var session=request.getSession(false);
         if (session==null || !(session.getAttribute("user") instanceof Accounts.User user)) throw new Failure(401);
-        return user;
+        if (!catalog) return user;
+        // 每次回源查询当前角色。禁用递增版本号，重新启用也不能复活旧会话。
+        var active = db.query("select user_role from accounts where id=? and enabled and revision=?",
+                (rs,n) -> new Accounts.User(user.id(),user.username(),rs.getString(1),user.revision()),
+                user.id(),user.revision());
+        if (active.isEmpty()) throw new Failure(401);
+        return active.getFirst();
     }
 
     @GetMapping("/api/auth/me")
@@ -99,10 +107,15 @@ class SchoolApi implements WebMvcConfigurer, HandlerInterceptor {
 
     // 内部读取入口没有模拟用户，不接受浏览器会话或用户身份头。
     private void internal(HttpServletRequest request) {
+        if (catalog) throw new Failure(403);
+        service(request);
+        if (!request.getMethod().equals("GET") || request.getHeader("Cookie")!=null) throw new Failure(403);
+    }
+
+    void service(HttpServletRequest request) {
         var values=Collections.list(request.getHeaders("X-Upstream-Key"));
         if (key==null || !"127.0.0.1".equals(request.getRemoteAddr()) || values.size()!=1
-                || !request.getMethod().equals("GET") || request.getHeader("Authorization")!=null
-                || request.getHeader("Cookie")!=null || !MessageDigest.isEqual(key.getBytes(StandardCharsets.US_ASCII),
+                || request.getHeader("Authorization")!=null || !MessageDigest.isEqual(key.getBytes(StandardCharsets.US_ASCII),
                 values.getFirst().getBytes(StandardCharsets.US_ASCII))) throw new Failure(403);
     }
 
@@ -111,7 +124,7 @@ class SchoolApi implements WebMvcConfigurer, HandlerInterceptor {
         return (page-1)*size;
     }
 
-    private Result students(Integer owner,int page,int size,String keyword) {
+    Result students(Integer owner,int page,int size,String keyword) {
         return Result.ok(db.query("""
                 select * from students where (? is null or owner_id=?) and locate(?,full_name)>0
                 order by id limit ? offset ?
@@ -121,7 +134,7 @@ class SchoolApi implements WebMvcConfigurer, HandlerInterceptor {
                 "remark",rs.getString("remark")),owner,owner,keyword,size,offset(page,size,keyword)));
     }
 
-    private Integer owner(Accounts.User user) {
+    Integer owner(Accounts.User user) {
         return switch(user.role()) {
             case "TEACHER","ADMIN" -> null;
             case "STUDENT" -> user.id();

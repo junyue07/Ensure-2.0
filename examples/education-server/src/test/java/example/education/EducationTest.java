@@ -17,6 +17,48 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class EducationTest {
     @TempDir Path dir;
 
+    @Test void catalogRequiresBothIdentitiesAndRechecksEachResource() throws Exception {
+        var seed=dir.resolve("seed");
+        String password=UUID.randomUUID().toString();
+        Accounts.initialize(seed,name->password);
+        String key=UUID.randomUUID()+"abcdefg";
+        var path=java.nio.file.Files.writeString(dir.resolve("key"),key);
+        try (var ctx=new SpringApplicationBuilder(EducationServer.class).run("--server.port=0",
+                "--education.seed="+seed,"--education.catalog=true","--education.internal-key="+path,
+                "--spring.datasource.url=jdbc:h2:file:"+dir.resolve("catalog"))) {
+            var web=MockMvcBuilders.webAppContextSetup((WebApplicationContext)ctx).build();
+            var db=ctx.getBean(JdbcTemplate.class);
+            var session=new MockHttpSession();
+            session.setAttribute("user",Accounts.authenticate(db,"student01",password));
+            session.setAttribute("binding",UUID.randomUUID().toString());
+            String route="/internal/security/authorize";
+            String body="""
+                    {"resourceType":"PROJECT","resourceIds":["P001","P002"],"action":"VIEW"}
+                    """;
+            java.util.function.Function<String,org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder>
+                    query = json -> post(route).session(session).contentType("application/json").content(json)
+                        .header("Cookie","SCHOOL="+"a".repeat(32)).header("X-Request-Id",UUID.randomUUID().toString());
+            web.perform(query.apply(body)).andExpect(status().isForbidden());
+            web.perform(post(route).header("X-Upstream-Key",key).contentType("application/json").content(body))
+                    .andExpect(status().isUnauthorized());
+            for(String bad:java.util.List.of(body.replace("P002","P001"),body.replace("VIEW","SHARE"),
+                    body.replace("{","{\"userId\":1,"),body.replace("[","[1,"))) {
+                web.perform(query.apply(bad).header("X-Upstream-Key",key)).andExpect(status().isBadRequest());
+            }
+            web.perform(query.apply("x".repeat(4097)).header("X-Upstream-Key",key)).andExpect(status().isPayloadTooLarge());
+            web.perform(query.apply(body.replace("P002","P999")).header("X-Upstream-Key",key)).andExpect(status().isForbidden());
+            for(boolean member:new boolean[]{false,true,false}) {
+                if(member) db.update("insert into membership values(?,?,?)","P002",1,"演示");
+                else db.update("delete from membership where user_id=?",1);
+                web.perform(query.apply(body).header("X-Upstream-Key",key)).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.resources[0].resourceId").value("P002"))
+                        .andExpect(jsonPath("$.resources[0].canViewPlaintext").value(member));
+            }
+            db.update("update accounts set enabled=false where id=?",1);
+            web.perform(query.apply(body).header("X-Upstream-Key",key)).andExpect(status().isUnauthorized());
+        }
+    }
+
     @Test void accountInitializationCannotOverwrite() throws Exception {
         var seed = dir.resolve("existing");
         java.nio.file.Files.writeString(seed, "untouched");

@@ -1,5 +1,13 @@
 # 独立教育科研业务示例
 
+## 可选客户授权目录
+
+启用 `--education.catalog=true` 时需提供本地服务密钥。沿用原登录、注销和 SCHOOL 会话，每次重新查启用状态、账户版本与角色。禁用会提升版本，重新启用后必须重新登录。此模式关闭原来的纯服务凭据批量读取接口。
+
+- GET /api/catalog/projects 只投影 catalog_visible 的项目 ID 与描述。目录仅向同时具备客户会话和服务凭据的请求开放。学生、教师、成员和管理员拥有经保护的目录阅读资格，不改变项目详情访问要求。
+- GET /api/catalog/students 限学生本人、教师及管理员。POST /internal/security/authorize 二次检查会话与服务凭据，按稳定 ID 批量查询可见性及成员属性。GET /internal/security/counts 还要求管理员权限，只返回调用与批查询计数。
+- [本机演示脚本](../../docs/remote-authorization.md)使用独立 local/catalog 库。只有显式开启 education.demo-controls 且匹配该库时才提供内部固定操作。POST /internal/demo 下的操作要求服务凭据、管理员会话及 X-CSRF，禁止在其他环境启用。原库新增的 catalog_visible 默认关闭，只有演示库首次填充的虚构项目主动开启。
+
 这里是独立 Maven 工程。JDK 21、Spring Boot MVC、Spring JDBC、H2 文件库。只使用虚构数据。工作目录固定为本目录，默认监听 `127.0.0.1:19093`。
 
 ```powershell

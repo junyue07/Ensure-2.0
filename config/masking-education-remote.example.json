@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "enabled": true,
+  "defaultAction": "HIDE",
+  "freeTextMode": "ENTITY_ONLY",
+  "fields": {
+    "/api/catalog/students": {
+      "/data/*/studentId": "STUDENT_ID",
+      "/data/*/email": "EMAIL",
+      "/data/*/phone": "PHONE",
+      "/data/*/name": "PERSON",
+      "/data/*/profile/college": "ORGANIZATION"
+    }
+  },
+  "textPaths": {
+    "/api/catalog/projects": ["/data/*/description"],
+    "/api/catalog/students": ["/data/*/remark"]
+  },
+  "policies": [
+    {
+      "policyId": "no-disclosure",
+      "enabled": true,
+      "priority": 100,
+      "sensitiveTypes": ["PERSON", "STUDENT_ID", "PHONE", "EMAIL", "ID_CARD", "ORGANIZATION", "PROJECT"],
+      "sensitivityLevels": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"],
+      "requiredPermissions": [],
+      "accessScenes": ["EXPORT", "EXTERNAL_SHARE"],
+      "membershipRequired": false,
+      "action": "HIDE",
+      "strategyId": "hide"
+    },
+    {
+      "policyId": "member-project",
+      "enabled": true,
+      "priority": 10,
+      "sensitiveTypes": ["PROJECT"],
+      "sensitivityLevels": ["CONFIDENTIAL", "PUBLIC"],
+      "requiredPermissions": ["project.read"],
+      "accessScenes": ["VIEW"],
+      "membershipRequired": true,
+      "action": "KEEP",
+      "strategyId": "keep"
+    },
+    {
+      "policyId": "public-view",
+      "enabled": true,
+      "priority": 20,
+      "sensitiveTypes": ["PROJECT"],
+      "sensitivityLevels": ["PUBLIC"],
+      "requiredPermissions": ["education.read"],
+      "accessScenes": ["VIEW"],
+      "membershipRequired": false,
+      "action": "KEEP",
+      "strategyId": "keep"
+    },
+    {
+      "policyId": "view-project",
+      "enabled": true,
+      "priority": 50,
+      "sensitiveTypes": ["PROJECT"],
+      "sensitivityLevels": ["CONFIDENTIAL", "PUBLIC"],
+      "requiredPermissions": ["education.read"],
+      "accessScenes": ["VIEW"],
+      "membershipRequired": false,
+      "action": "REPLACE",
+      "strategyId": "project"
+    },
+    {
+      "policyId": "full-view",
+      "enabled": true,
+      "priority": 5,
+      "sensitiveTypes": ["PERSON", "STUDENT_ID", "EMAIL", "ID_CARD", "ORGANIZATION", "PROJECT"],
+      "sensitivityLevels": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"],
+      "requiredPermissions": ["education.full"],
+      "accessScenes": ["VIEW"],
+      "membershipRequired": false,
+      "action": "KEEP",
+      "strategyId": "keep"
+    },
+    {
+      "policyId": "view-student",
+      "enabled": true,
+      "priority": 50,
+      "sensitiveTypes": ["STUDENT_ID"],
+      "sensitivityLevels": ["CONFIDENTIAL"],
+      "requiredPermissions": ["education.read"],
+      "accessScenes": ["VIEW"],
+      "membershipRequired": false,
+      "action": "PARTIAL",
+      "strategyId": "student"
+    },
+    {
+      "policyId": "view-email",
+      "enabled": true,
+      "priority": 50,
+      "sensitiveTypes": ["EMAIL"],
+      "sensitivityLevels": ["CONFIDENTIAL"],
+      "requiredPermissions": ["education.read"],
+      "accessScenes": ["VIEW"],
+      "membershipRequired": false,
+      "action": "PARTIAL",
+      "strategyId": "email"
+    },
+    {
+      "policyId": "view-person",
+      "enabled": true,
+      "priority": 50,
+      "sensitiveTypes": ["PERSON"],
+      "sensitivityLevels": ["INTERNAL"],
+      "requiredPermissions": ["education.read"],
+      "accessScenes": ["VIEW"],
+      "membershipRequired": false,
+      "action": "PARTIAL",
+      "strategyId": "person"
+    },
+    {
+      "policyId": "view-organization",
+      "enabled": true,
+      "priority": 50,
+      "sensitiveTypes": ["ORGANIZATION"],
+      "sensitivityLevels": ["INTERNAL"],
+      "requiredPermissions": ["education.read"],
+      "accessScenes": ["VIEW"],
+      "membershipRequired": false,
+      "action": "REPLACE",
+      "strategyId": "organization"
+    },
+    {
+      "policyId": "hide-phone",
+      "enabled": true,
+      "priority": 1,
+      "sensitiveTypes": ["PHONE"],
+      "sensitivityLevels": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"],
+      "requiredPermissions": [],
+      "accessScenes": ["VIEW"],
+      "membershipRequired": false,
+      "action": "HIDE",
+      "strategyId": "hide"
+    }
+  ],
+  "sources": {
+    "/api/catalog/projects": {
+      "/data/*/description": "HYBRID"
+    },
+    "/api/catalog/students": {
+      "/data/*/remark": "HYBRID"
+    }
+  }
+}

@@ -32,7 +32,10 @@ public final class UpstreamClient {
         var headers = HttpMessage.endToEnd(exchange.requestHeaders);
         headers.remove("Host").remove("Expect").remove("Content-Length").remove("X-Upstream-Key");
         // 只在可信源站、已完成认证且受响应保护的精确只读路径上注入，不进入请求上下文。
-        if (config.serviceKey() != null && exchange.identity() != null && "GET".equals(exchange.method)
+        if (config.remote()!=null && config.remote().routes().containsKey(exchange.rawUri.split("[?]",2)[0])) {
+            if (!"GET".equals(exchange.method) || !headers.contains("Cookie")) return Mono.error(new ProxyFailure(UNAUTHORIZED));
+            headers.set("X-Upstream-Key",config.serviceKey().value());
+        } else if (config.auth() != null && config.serviceKey() != null && exchange.identity() != null && "GET".equals(exchange.method)
                 && config.auth().routes().containsKey(exchange.rawUri.split("[?]", 2)[0])) {
             headers.remove("Cookie").remove("Authorization");
             headers.set("X-Upstream-Key", config.serviceKey().value());

@@ -1,0 +1,30 @@
+{
+  "origin": "http://127.0.0.1:19093",
+  "path": "/internal/security/authorize",
+  "cookie": "SCHOOL",
+  "connectMs": 300,
+  "timeoutMs": 700,
+  "maxResources": 8,
+  "maxBytes": 16384,
+  "concurrency": 8,
+  "failureMode": "DENY",
+  "publicPaths": [
+    "/api/auth/login",
+    "/api/auth/me",
+    "/api/auth/logout",
+    "/api/notices",
+    "/health"
+  ],
+  "routes": {
+    "/api/catalog/projects": {
+      "resourceType": "PROJECT",
+      "idField": "projectId",
+      "scene": "VIEW"
+    },
+    "/api/catalog/students": {
+      "resourceType": "STUDENT",
+      "idField": "id",
+      "scene": "VIEW"
+    }
+  }
+}
