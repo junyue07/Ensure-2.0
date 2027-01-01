@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('All','Build','Init','Start','Login','Sites','PublishDemo','MaskingDemo','Verify','StopAdmin','Stop')]
+    [ValidateSet('All','Build','BuildUI','SetupUser','Traffic','StopProxy','Init','Start','Login','Sites','PublishDemo','MaskingDemo','Verify','StopAdmin','Stop')]
     [string]$Action='All',
     [string]$Jdk=$env:JAVA_HOME,
     [string]$DjlCache=$env:DJL_CACHE_DIR,
@@ -19,6 +19,23 @@ try {
     if ($Action -in 'Build','All') {
         & "$PSScriptRoot/education-demo.ps1" Build -Mode C -Jdk $Jdk -Repository $Repository
         if ($Action -eq 'Build') {return}
+    }
+    if ($Action -eq 'BuildUI') {
+        Push-Location ensure-ui
+        try {
+            npm ci --no-audit --no-fund
+            if ($LASTEXITCODE) {throw 'npm ci failed'}
+            npm test
+            if ($LASTEXITCODE) {throw 'UI tests failed'}
+            npm run build
+            if ($LASTEXITCODE) {throw 'UI build failed'}
+        } finally { Pop-Location }
+        if (!$Repository -and (Test-Path 'G:\MAVEN_REPOSITORY')) { $Repository='G:\MAVEN_REPOSITORY' }
+        $opts=@('-gs','.mvn/central-settings.xml','-B','-ntp')
+        if ($Repository) { $opts+="-Dmaven.repo.local=$Repository" }
+        mvn @opts -Pconsole -pl ensure-admin -am clean verify
+        if ($LASTEXITCODE) {throw 'Console packaging failed'}
+        return
     }
     $dir=if ($Action -eq 'Verify') {'runtime/console-verify'} else {'runtime/console-demo'}
     $vault="$dir/clients.xml"
@@ -44,6 +61,12 @@ try {
         (Import-Clixml $vault).GetEnumerator() | ForEach-Object {
             $plain[$_.Key]=[Net.NetworkCredential]::new('', $_.Value).Password
         }
+    }
+    if ($Action -eq 'SetupUser') {
+        $name=Read-Host '新建演示管理账号（英文字母开头，3–48 位）'
+        $secret=Read-Host '设置登录密码（14–128 字符）' -AsSecureString
+        $plain['_newName']=$name
+        $plain['_newSecret']=[Net.NetworkCredential]::new('', $secret).Password
     }
     ($plain | ConvertTo-Json -Compress) | python -X utf8 scripts/admin_demo.py $Action $dir $DjlCache
     if ($LASTEXITCODE) {throw 'Admin demo failed. See private logs.'}

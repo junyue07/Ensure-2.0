@@ -44,6 +44,21 @@
         </dependency>
     </dependencies>
 
+    <profiles>
+        <profile>
+            <id>console</id>
+            <build>
+                <resources>
+                    <resource><directory>src/main/resources</directory></resource>
+                    <resource>
+                        <directory>../ensure-ui/dist</directory>
+                        <targetPath>static</targetPath>
+                    </resource>
+                </resources>
+            </build>
+        </profile>
+    </profiles>
+
     <build>
         <plugins>
             <plugin>

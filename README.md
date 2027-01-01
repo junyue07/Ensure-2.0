@@ -4,6 +4,12 @@
 
 目标是面向教育科研场景的轻量级应用层安全防护网关。旧方案的代理、业务模型和外部服务耦合，难以单独验证一次响应如何被处理。新版从独立工程开始，先固定模块边界，再逐步加入代理、识别和脱敏。资源节省和模型效果有待实验验证。
 
+## 阶段 13B
+
+[Ensure Console 使用与对账](docs/console.md) · [统计接口](docs/admin-api.md)
+
+在已有 13A 本机演示环境中，停止旧服务后运行 `.\scripts\admin-demo.ps1 BuildUI`、`.\scripts\admin-demo.ps1 Start`，首次使用运行 `.\scripts\admin-demo.ps1 SetupUser` 创建独立账号。访问 [本机管理端](http://127.0.0.1:18090/)。需要新版代理才能采集统计，首次构建先执行 Build 和 Init。首页只展示真实采集数据。
+
 ## 阶段 13A
 
 [Ensure Console 操作](docs/admin.md) · [管理 API](docs/admin-api.md) · [配置发布与恢复](docs/config-publication.md)
@@ -71,7 +77,8 @@ java -jar ensure-proxy/target/ensure-proxy-2.0.0-SNAPSHOT.jar config/proxy-educa
 | ensure-engine | 请求检测、限流封禁、批量字段处理、实体合并和属性脱敏决策 | 业务授权适配 |
 | ensure-proxy | HTTP 代理、本地认证与会话、异步过滤链、审计、JSON 字段处理及有界推理调度 | 外部事件发布 |
 | ensure-config | 共享站点配置解析、规则与策略校验、回执契约 | 保持管理端与代理校验一致 |
-| ensure-admin | 独立管理员会话、角色、配置历史、发布回滚及操作审计 | 管理界面 |
+| ensure-admin | 管理会话、配置发布、审计和分钟统计 | 单机管理后端 |
+| ensure-ui | Vue 3 总览、站点、规则、发布及操作审计 | 通过 console profile 打包 |
 | [ensure-inference](ensure-inference/README.md) | 本地 CPU ONNX 级联推理、命令行演示及跨语言复验 | 持续验证部署一致性 |
 
 ## 环境及构建

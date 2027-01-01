@@ -48,6 +48,8 @@ id_ed25519
 # 本地数据与权重
 /runtime/
 /ensure-admin/runtime/
+/ensure-ui/node_modules/
+/ensure-ui/dist/
 *.mv.db
 *.trace.db
 data/private/

@@ -53,8 +53,15 @@ public final class ProxyHandler {
                     res.keepAlive(false);
                     return Mono.just(ProxyFailure.response(error, exchange.requestId));
                 })
-                .flatMap(reply -> write(res, exchange, reply))
-                .doFinally(signal -> log(exchange, signal));
+                .flatMap(reply -> {
+                    if (reply.localError()) exchange.partial=exchange.hidden=exchange.replaced=0;
+                    return write(res, exchange, reply);
+                })
+                .doFinally(signal -> {
+                    if (rules!=null && !exchange.rawUri.equals("/health") && !exchange.rawUri.startsWith("/health?"))
+                        rules.metrics.record(exchange,signal==SignalType.ON_COMPLETE);
+                    log(exchange, signal);
+                });
     }
 
     private Mono<ProxyResponse> process(HttpServerRequest req, ProxyExchange exchange) {

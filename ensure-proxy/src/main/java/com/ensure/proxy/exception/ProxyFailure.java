@@ -54,6 +54,10 @@ public final class ProxyFailure extends RuntimeException {
         this.error = error;
     }
 
+    public boolean accessDenied() {
+        return error==Error.BLOCKED || error==Error.CUSTOMER_DENIED || error==Error.CUSTOMER_AUTH;
+    }
+
     public static Throwable upstream(Throwable cause) {
         if (cause instanceof ProxyFailure) return cause;
         return new ProxyFailure(cause instanceof TimeoutException || cause instanceof ReadTimeoutException

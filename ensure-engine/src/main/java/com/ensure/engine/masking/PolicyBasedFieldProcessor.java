@@ -84,7 +84,7 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
             if ((declared == null && !freeText.contains(item.configuredPath()))
                     || item.originalText().length() > RuleSensitiveDetector.MAX_CHARS) {
                 audit.emit(batch, MASKING_FAILED, null, null, null);
-                results.add(hidden(item));
+                results.add(fallback(item));
                 continue;
             }
             if (contexts.putIfAbsent(item.itemId(), context) != null) {
@@ -109,7 +109,7 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
             }
         } catch (RuntimeException failed) {
             audit.emit(batch, MASKING_FAILED, null, null, null);
-            return CompletableFuture.completedFuture(items.stream().map(PolicyBasedFieldProcessor::hidden).toList());
+            return CompletableFuture.completedFuture(items.stream().map(PolicyBasedFieldProcessor::fallback).toList());
         }
         if (targets.isEmpty()) {
             return CompletableFuture.completedFuture(finish(batch, snapshot, contexts, inputs, detections, results, Set.of()));
@@ -163,7 +163,7 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
                 if (modelIds.contains(item.itemId()) && detection.complete()) model.conflict();
                 audit.emit(batch, MASKING_FAILED, null, null, null, detection.complete()
                         ? SensitiveDetector.Status.INVALID_ENTITY : detection.status());
-                results.add(hidden(item));
+                results.add(fallback(item));
             }
         }
         return List.copyOf(results);
@@ -204,6 +204,8 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
         boolean ambiguousGrant = input.declaredType() == null && (access.published() || access.projectMember())
                 && spans.stream().filter(s -> s.entity().type() == SensitiveType.PROJECT).limit(2).count() > 1;
         boolean changed = false;
+        boolean replaced = false;
+        boolean invalidFormat = false;
         boolean hideField = false;
         int cursor = 0;
         for (var span : spans) {
@@ -226,6 +228,7 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
             String transformed = MaskingStrategyRegistry.apply(decision.strategyId(), entity.type(), decision.action(),
                     text.substring(span.from(), span.to()));
             if (decision.action() != MaskAction.HIDE && transformed.equals(FieldResults.HIDDEN)) {
+                invalidFormat = true;
                 decision = new MaskDecision(entity.entityId(), MaskAction.HIDE, "hide", decision.policyId(),
                         "INVALID_FORMAT", snapshot.version());
             }
@@ -236,14 +239,20 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
             cursor = span.to();
             if (decision.action() != MaskAction.KEEP) {
                 changed = true;
+                replaced |= decision.action() == MaskAction.REPLACE;
                 audit.emit(batch, DATA_MASKED, entity, level, decision);
             }
         }
-        if (hideField) return hidden(item);
+        if (hideField) return invalidFormat ? fallback(item) : hidden(item);
         if (!changed) return new FieldProcessingResult(item.itemId(), ProcessingStatus.KEEP, null);
         String masked = output.append(text, cursor, text.length()).toString();
         if (masked.equals(FieldResults.HIDDEN) || masked.equals(text)) return hidden(item);
-        return new FieldProcessingResult(item.itemId(), ProcessingStatus.REPLACE, masked);
+        return new FieldProcessingResult(item.itemId(), ProcessingStatus.REPLACE, masked,
+                replaced ? MaskAction.REPLACE : MaskAction.PARTIAL, false);
+    }
+
+    private static FieldProcessingResult fallback(TextCandidate item) {
+        return new FieldProcessingResult(item.itemId(),ProcessingStatus.HIDE,null,MaskAction.HIDE,true);
     }
 
     private static FieldProcessingResult hidden(TextCandidate item) {

@@ -105,6 +105,7 @@ public final class WafRequestFilterAdapter implements RequestFilter {
         if (access.expired()) unbanned(version);
         if (access.ban().outcome() == TrafficControl.BanOutcome.ACTIVE) return denied(exchange);
         if (access.rate().outcome() != RateLimitResult.Outcome.ALLOWED) {
+            exchange.outcome = ProxyExchange.Outcome.LIMITED;
             limited.increment();
             publish(new SecurityEvent(UUID.randomUUID(), exchange.requestId, null, null, RiskLevel.MEDIUM,
                     SecurityAction.BLOCK, Instant.now(), version, RATE_LIMITED, elapsed(exchange), 0, route));
@@ -130,14 +131,17 @@ public final class WafRequestFilterAdapter implements RequestFilter {
                     elapsed(exchange), 0, route));
         }
         if (decision.action() == SecurityAction.BLOCK) {
+            exchange.outcome = ProxyExchange.Outcome.BLOCK;
             blocked.increment();
             return ProxyFailure.response(new ProxyFailure(ProxyFailure.Error.BLOCKED), exchange.requestId);
         }
+        if (decision.action()==SecurityAction.ALERT) exchange.outcome = ProxyExchange.Outcome.ALERT;
         forwarded.increment();
         return null;
     }
 
     private ProxyResponse denied(ProxyExchange exchange) {
+        exchange.outcome = ProxyExchange.Outcome.BANNED;
         bannedRequests.increment();
         return ProxyFailure.response(new ProxyFailure(ProxyFailure.Error.BANNED), exchange.requestId);
     }

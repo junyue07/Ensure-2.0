@@ -107,6 +107,19 @@ public final class JsonResponseFilter implements ResponseFilter {
                                 var rebuilt=batch.rebuild(mapper, policy, results, limit);
                                 if (transport!=null) transport.masked.add(results.stream().filter(r ->
                                         r.processingStatus()!=com.ensure.contracts.ProcessingStatus.KEEP).count());
+                                // rebuild 已按 itemId 校验完整性。每个实际指针只计最终动作。
+                                var originals = new java.util.HashMap<String,String>();
+                                batch.items().forEach(i -> originals.put(i.itemId(), i.originalText()));
+                                for (var result : results) {
+                                    exchange.fallback |= result.fallback();
+                                    String old = originals.get(result.itemId());
+                                    switch (result.action()) {
+                                        case HIDE -> { if (!old.equals(com.ensure.engine.FieldResults.HIDDEN)) exchange.hidden++; }
+                                        case PARTIAL -> { if (!old.equals(result.processedText())) exchange.partial++; }
+                                        case REPLACE -> { if (!old.equals(result.processedText())) exchange.replaced++; }
+                                        case KEEP -> { }
+                                    }
+                                }
                                 return protect(reply, rebuilt);
                             } catch (IOException invalid) {
                                 throw new ProxyFailure(RESPONSE_PROCESSING);
@@ -115,7 +128,10 @@ public final class JsonResponseFilter implements ResponseFilter {
                 .onErrorMap(PolicyBasedFieldProcessor.RecordDenied.class, error -> new ProxyFailure(BLOCKED))
                 .onErrorMap(error -> !(error instanceof ProxyFailure), error -> new ProxyFailure(RESPONSE_PROCESSING))
                 .timeout(Duration.ofMillis(policy.timeoutMs()), Mono.error(() -> new ProxyFailure(TIMEOUT)))
-                .doOnError(error -> { if (transport!=null) transport.fallbacks.increment(); });
+                .doOnError(error -> {
+                    exchange.fallback = !(error instanceof ProxyFailure failure && failure.accessDenied());
+                    if (transport!=null) transport.fallbacks.increment();
+                });
     }
 
     private static ProxyResponse protect(ProxyResponse reply, byte[] body) {

@@ -298,9 +298,43 @@ def faults(admin):
     return admin
 
 
+def reconcile_traffic(admin):
+    """登录后建立基线，对照真实上游计数、受保护数组和稳定快照。"""
+    users={site:ms.login(site,"teacher01" if site==A else "student01") for site in (A,B)}
+
+    def checkpoint():
+        cutoff=int(time.time()*1000)
+        def fresh():
+            report=admin.call("/dashboard?range=1h")
+            return len(report["sites"])==2 and all(row["last"]>=cutoff for row in report["sites"])
+        wait_for(fresh,"dashboard collection",25)
+        report=admin.call("/dashboard?range=1h")
+        for metric,total in report["summary"].items():
+            check(sum((row["counts"] or {}).get(metric,0) for row in report["trend"])==total,"trend mismatch")
+        return {row["id"]:row["counts"] for row in report["sites"]}
+
+    before=checkpoint()
+    for site,user in users.items():
+        ms.request(site,"/api/notices",user)
+        probe(site,user,200)
+        visits=ms.visits(site)
+        ms.request(site,"/api/notices",user,body={"sample":"ENSURE_DEMO_BLOCK"},expected=403)
+        check(ms.visits(site)==visits,"block reached customer")
+        for _ in range(2 if site==A else 1):
+            ms.request(site,"/api/catalog/students?size=2",user)
+            ms.projects(site,user)
+    after=checkpoint()
+    for site,n in ((A,2),(B,1)):
+        delta={key:value-before[site][key] for key,value in after[site].items()}
+        check(delta["requests"]==3+2*n and delta["alerts"]==delta["blocked"]==1,"request totals")
+        check(delta["masked"]==2*n,"array response totals")
+        print(site,"dashboard delta",delta)
+    check(after==checkpoint(),"repeated collection")
+
 def verify():
     try:
         admin=Console()
+        reconcile_traffic(admin)
         editor=permissions(admin)
         demonstrate(RULES,editor,True)
         admin=Console()
@@ -318,6 +352,25 @@ def verify():
 
 
 def main(action):
+    if action=="StopProxy":
+        stop("proxy")
+        return
+    if action=="SetupUser":
+        name=ms.PASSWORDS.pop("_newName")
+        secret=ms.PASSWORDS.pop("_newSecret")
+        Console().call("/users","POST",dict(username=name,displayName=name,role="SECURITY_ADMIN",password=secret))
+        print("新账号已创建。请在 http://127.0.0.1:18090/ 登录。")
+        return
+    if action=="Traffic":
+        # 只访问本机 HTTPS 演示服务，所有计数由代理实际执行产生。
+        for site in (A,B):
+            user=ms.login(site,"teacher01" if site==A else "student01")
+            for path in ("/api/notices",MARKER,"/api/catalog/students?size=2",ms.PROJECTS+"?size=4"):
+                code,_,_=ms.request(site,path,user,expected=None)
+                print(site,path.split("?")[0],code)
+            code,_,_=ms.request(site,"/api/notices",user,body={"sample":"ENSURE_DEMO_BLOCK"},expected=403)
+            print(site,"demo-body",code)
+        return
     if action in ("Stop","StopAdmin"):
         stop(*([ADMIN] if action=="StopAdmin" else [ADMIN,"proxy",A,B]))
         return

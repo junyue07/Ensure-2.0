@@ -1,3 +1,10 @@
+create table if not exists site_minute (
+ site_id varchar(48) not null, instance_id uuid not null, bucket bigint not null,
+ seq bigint not null, first_ms bigint not null,last_ms bigint not null,
+ requests bigint,blocked bigint,alerts bigint,limited bigint,banned bigint,
+ masked bigint,partial_count bigint,replaced bigint,hidden bigint,fallback bigint,
+ primary key(site_id,bucket,instance_id)
+);
 create table if not exists schema_version (version int primary key);
 insert into schema_version select 1 where not exists(select 1 from schema_version);
 create table if not exists admin_user (

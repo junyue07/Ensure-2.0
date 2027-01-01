@@ -1,6 +1,6 @@
-# Ensure Console REST 契约（13A）
+# Ensure Console REST 契约（13B）
 
-前缀 `/api/admin`，30 个 HTTP 方法与路径组合（含两组同义查询）。UTF-8 JSON。客户端使用同源请求、携带会话 Cookie，禁用缓存。不将凭据、令牌、配置详情或原始错误写入日志或本地持久化。服务器生成 `X-Request-Id`，与响应体对应。
+前缀 `/api/admin`，31 个 HTTP 方法与路径组合（含两组同义查询）。UTF-8 JSON。客户端使用同源请求、携带会话 Cookie，禁用缓存。不将凭据、令牌、配置详情或原始错误写入日志或本地持久化。服务器生成 `X-Request-Id`，与响应体对应。
 
 ```json
 {"code":0,"message":"success","data":{"items":[],"total":0,"page":1,"pageSize":20},"requestId":"…"}
@@ -9,6 +9,75 @@
 成功一般 HTTP 200，空返回为 `data:null`。提交成功为 HTTP 202、`code:0`、`message:"AWAITING_PROXY"`。失败 `code` 为 HTTP 状态整数，`message` 为机器可读错误名。时间为 Unix 毫秒，ID 中管理员和审计流水使用数字，版本为正整数，草稿、历史及发布 ID 使用 UUID 字符串。详情仅在经过验证的规则与脱敏文档上提供 `content`，站点信息不返回服务凭据、密钥、账号摘要和配置文件路径。
 
 分页用 `?page=1&pageSize=20`，页码 1–100000，每页 1–100。服务端固定排序，拒绝 `sort`。用户按 ID、站点按站点标识升序，其他列表最近优先。分页返回如上，以下表格以「页」标注。
+
+## 运行统计
+
+已登录读权限使用 `GET /api/admin/dashboard?siteId=education&range=15m`。省略 siteId 返回全部受管站点。range 支持 15m、1h、24h，默认 15m。非法范围返回 400 INVALID_RANGE，未知站点返回 404 NOT_FOUND。保留原 overview 不变。实际调用返回的 data 节选如下，trend 仅展示最后一项。
+
+```json
+{
+  "range": "15m",
+  "width": 60000,
+  "start": 1798730640000,
+  "cutoff": 1798731518175,
+  "collectedAt": 1798731514112,
+  "summary": {
+    "requests": 46,
+    "blocked": 6,
+    "alerts": 11,
+    "limited": 0,
+    "banned": 0,
+    "masked": 10,
+    "partial": 25,
+    "replaced": 35,
+    "hidden": 15,
+    "fallback": 5
+  },
+  "trend": [
+    {
+      "time": 1798731480000,
+      "counts": {
+        "requests": 0,
+        "blocked": 0,
+        "alerts": 0,
+        "limited": 0,
+        "banned": 0,
+        "masked": 0,
+        "partial": 0,
+        "replaced": 0,
+        "hidden": 0,
+        "fallback": 0
+      },
+      "partial": false
+    }
+  ],
+  "sites": [
+    {
+      "id": "education",
+      "counts": {
+        "requests": 46,
+        "blocked": 6,
+        "alerts": 11,
+        "limited": 0,
+        "banned": 0,
+        "masked": 10,
+        "partial": 25,
+        "replaced": 35,
+        "hidden": 15,
+        "fallback": 5
+      },
+      "covered": 13,
+      "first": 1798730661816,
+      "last": 1798731514112,
+      "state": "FRESH"
+    }
+  ]
+}
+```
+
+- start、cutoff 是包含当前分钟的查询起点和查询时刻。width 为毫秒。collectedAt 是选中站点最近一次实际采集时间的最大值。站点 first、last 为区间内首末观测时间，无观测时间为 0。covered 为有数据的分钟数。FRESH 表示最近 15 秒内采集，STALE 已过期，MISSING 无数据，ERROR 读取异常。代理在线状态另查站点配置回执。
+- trend 按时间升序返回 15、60 或 1440 个 UTC 分钟。partial 布尔值标明部分覆盖。缺测 counts 为 null，全部缺测时 summary 也为 null。零表示已观测且计数为零。站点、趋势及汇总取同一批分钟记录。
+- requests 外部请求，blocked 规则阻断，alerts 告警放行，limited 限流，banned 封禁，masked 脱敏响应，fallback 异常保护。counts 中 partial 为部分遮蔽字段数，另有 replaced 替换、hidden 隐藏。三项之和是已处理字段总数。详见[统计说明](console.md)。
 
 ## 认证与授权
 

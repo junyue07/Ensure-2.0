@@ -46,12 +46,14 @@ public final class RuleReloadService implements AutoCloseable {
     private static final String INSTANCE=java.util.UUID.randomUUID().toString();
     private final String statusRoot=System.getProperty("ensure.status","");
     private volatile boolean bound;
+    public final SiteMetrics metrics;
 
     /** 仅由已成功监听的正式入口开启。回执与热更新在同一后台线程顺序执行。 */
     public void bound() {
         // 冷启动首次确认不能早于监听就绪。
         rules.attemptedAt=System.currentTimeMillis();
         if (masking!=null) masking.attemptedAt=rules.attemptedAt;
+        metrics.start();
         bound=true;
     }
 
@@ -74,6 +76,7 @@ public final class RuleReloadService implements AutoCloseable {
     public RuleReloadService(RuleFileConfig config, Path maskingPath, ResponsePolicy response, boolean aiEnabled,
                              String siteId) throws IOException {
         this.siteId=siteId;
+        metrics=new SiteMetrics(statusRoot,siteId,INSTANCE);
         this.aiEnabled = aiEnabled;
         final RuleRepository repository;
         try {
@@ -105,6 +108,9 @@ public final class RuleReloadService implements AutoCloseable {
         if (config.reloadEnabled() || !statusRoot.isBlank()) {
             scheduler = Executors.newSingleThreadScheduledExecutor(
                     Thread.ofPlatform().name("ensure-rule-reload").daemon(true).factory());
+            if (!statusRoot.isBlank()) scheduler.scheduleWithFixedDelay(() -> {
+                if (bound) metrics.flush();
+            }, 500,5000,TimeUnit.MILLISECONDS);
             if (!statusRoot.isBlank()) scheduler.scheduleWithFixedDelay(()->{
                 if (!bound) return;
                 rules.report();
@@ -240,5 +246,6 @@ public final class RuleReloadService implements AutoCloseable {
         if (scheduler == null) return;
         scheduler.shutdownNow();
         scheduler.close();
+        if (bound) metrics.flush();
     }
 }

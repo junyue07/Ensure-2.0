@@ -20,6 +20,10 @@ public final class ProxyExchange {
     public final String upstreamAddress;
     public final Map<String, Object> attributes = new ConcurrentHashMap<>();
     public volatile int responseStatus;
+    public enum Outcome { PASS, BLOCK, ALERT, LIMITED, BANNED }
+    public volatile Outcome outcome = Outcome.PASS;
+    public volatile boolean fallback;
+    public int partial, replaced, hidden;
     private volatile com.ensure.contracts.RequestIdentity identity;
 
     public void authenticate(com.ensure.contracts.RequestIdentity verified) {

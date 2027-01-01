@@ -44,6 +44,36 @@ class PublicationTest {
         originalId=(String)catalog.head("single",SECURITY_RULES).get("revision_id");
     }
 
+    @Test void snapshotSequenceAndInstances() {
+        var dash=new Dashboard(db,sources);
+        var instance=UUID.randomUUID();
+        var old=new com.ensure.proxy.config.Minute("single",instance,60000,1,61000,62000,2,1,0,0,0,1,2,0,0,0);
+        var next=new com.ensure.proxy.config.Minute("single",instance,60000,2,61000,65000,4,1,1,0,0,1,2,0,0,0);
+        dash.merge(old);
+        dash.merge(next);
+        dash.merge(next);
+        dash.merge(old);
+        dash.merge(new com.ensure.proxy.config.Minute("single",UUID.randomUUID(),60000,1,66000,67000,1,0,0,0,0,1,0,1,0,0));
+        var report=dash.report("15m",null,68000);
+        assertEquals(5,report.summary().requests());
+        assertEquals(2,report.summary().masked());
+        assertEquals(2,report.summary().partial());
+        assertTrue(report.trend().getLast().partial());
+        assertEquals("STALE",dash.report("1h","single",90000).sites().getFirst().state());
+    }
+
+    @Test void missingZeroAndInvalidRange() {
+        var dash=new Dashboard(db,sources);
+        assertNull(dash.report("15m",null,90000).summary());
+        dash.merge(new com.ensure.proxy.config.Minute("single",UUID.randomUUID(),60000,1,60000,90000,0,0,0,0,0,0,0,0,0,0));
+        var report=dash.report("24h",null,90000);
+        assertEquals(1440,report.trend().size());
+        assertNull(report.trend().getFirst().counts());
+        assertEquals(0,report.trend().getLast().counts().requests());
+        assertThrows(Api.Problem.class,()->dash.report("2h",null,90000));
+        assertThrows(Api.Problem.class,()->dash.report("1h","unknown",90000));
+    }
+
     @AfterEach void close() { db.execute("shutdown"); }
 
     private String draft() {
