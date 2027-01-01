@@ -43,6 +43,7 @@ public final class RuleReloadService implements AutoCloseable {
     }
 
     private final String siteId;
+    public static String instance() { return INSTANCE; }
     private static final String INSTANCE=java.util.UUID.randomUUID().toString();
     private final String statusRoot=System.getProperty("ensure.status","");
     private volatile boolean bound;
@@ -147,6 +148,15 @@ public final class RuleReloadService implements AutoCloseable {
     public SecurityFilterChain chain() { return chain; }
     public Status status() { return rules.status; }
     public Status maskingStatus() { return masking == null ? null : masking.status; }
+    /** 实验只接受管理端已核验的加载摘要。与文件切换共用锁，推理前即释放。 */
+    public MaskingPolicySnapshot confirmedMask(long version, String digest) {
+        if (masking == null) return null;
+        synchronized (masking) {
+            var value = currentMask.get();
+            return value.version() == version && masking.loaded.equals(digest) ? value : null;
+        }
+    }
+
     public MaskingPolicySnapshot maskingSnapshot() { return currentMask.get(); }
 
     private record Loaded(long version, int count) {}
@@ -196,7 +206,7 @@ public final class RuleReloadService implements AutoCloseable {
         }
 
         /** 比较字节而非时间戳。单个文件失效不影响另一份配置，也不打印配置片段。 */
-        void checkForChanges() {
+        synchronized void checkForChanges() {
             var old = status;
             byte[] candidate=null;
             try {

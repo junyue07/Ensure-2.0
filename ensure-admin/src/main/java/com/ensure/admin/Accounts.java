@@ -17,7 +17,7 @@ class Accounts {
     record Principal(long id,String username,String displayName,Role role,long version) {
         public List<String> permissions() {
             var list=new ArrayList<>(List.of("SITE_READ","CONFIG_READ","AUDIT_READ"));
-            if (role!=Role.AUDITOR) list.addAll(List.of("CONFIG_EDIT","CONFIG_PUBLISH","CONFIG_ROLLBACK"));
+            if (role!=Role.AUDITOR) list.addAll(List.of("CONFIG_EDIT","CONFIG_PUBLISH","CONFIG_ROLLBACK","LAB_ANALYZE"));
             if (role==Role.SUPER_ADMIN) list.add("ADMIN_MANAGE");
             return List.copyOf(list);
         }

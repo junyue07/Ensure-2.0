@@ -13,6 +13,8 @@ const router = createRouter({
     { path: "/", component: Monitor },
     { path: "/sites/:id?", component: Monitor },
     { path: "/rules", component: Rules },
+    { path: "/masking", component: () => import("./Masking.vue") },
+    { path: "/lab", component: () => import("./Lab.vue") },
     { path: "/publications", component: History },
     { path: "/operations", component: History },
     { path: "/:pathMatch(.*)*", redirect: "/" },

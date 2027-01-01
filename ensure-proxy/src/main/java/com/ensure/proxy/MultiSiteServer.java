@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.LongAdder;
 public final class MultiSiteServer implements AutoCloseable {
     private static final org.slf4j.Logger LOG=LoggerFactory.getLogger(MultiSiteServer.class);
     private final Sites config;
-    private record Entry(ProxyConfig config, ProxyApplication app) {}
+    record Entry(ProxyConfig config, ProxyApplication app) {}
     private final Map<String,Entry> byId=new LinkedHashMap<>();
     private final Map<String,Entry> routes=new HashMap<>();
     private final List<DisposableServer> listeners=new ArrayList<>();
@@ -32,6 +32,7 @@ public final class MultiSiteServer implements AutoCloseable {
     private final Phaser active=new Phaser(1);
     private final LongAdder rejectedTls=new LongAdder();
     private SharedModel model;
+    private LabServer lab;
     private volatile boolean closing;
 
     public MultiSiteServer(Sites config) throws IOException {
@@ -79,6 +80,12 @@ public final class MultiSiteServer implements AutoCloseable {
                 var entry=new Entry(proxy,new ProxyApplication(proxy,model));
                 byId.put(site.siteId(),entry);
                 site.domains().forEach(domain -> routes.put(domain,entry));
+            }
+            var channel = LabChannel.configured();
+            if (channel != null && model != null) {
+                if (byId.values().stream().anyMatch(entry -> entry.config.upstreamPort() == LabChannel.PORT))
+                    throw new IOException("实验端口与上游冲突");
+                lab = new LabServer(channel, Map.copyOf(byId), shared, model);
             }
             if (bootstrap!=null) {
                 // 映射失败直接结束握手，绝不以首站作为未知 SNI 的业务回退。
@@ -166,6 +173,7 @@ public final class MultiSiteServer implements AutoCloseable {
     @Override public synchronized void close() {
         if (closing) return;
         closing=true;
+        if (lab != null) lab.close();
         listeners.forEach(DisposableServer::disposeNow);
         try {
             active.awaitAdvanceInterruptibly(active.arriveAndDeregister(),10,TimeUnit.SECONDS);

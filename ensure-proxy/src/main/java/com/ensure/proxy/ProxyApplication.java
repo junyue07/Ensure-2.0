@@ -158,6 +158,10 @@ public final class ProxyApplication implements AutoCloseable {
     }
     public WafRequestFilterAdapter.Stats stats() { return adapter.stats(); }
     public AsyncAuditPublisher.Stats auditStats() { return audit.stats(); }
+    com.ensure.engine.masking.MaskingPolicySnapshot confirmedMask(long version, String digest) {
+        return rules.confirmedMask(version, digest);
+    }
+
     public AiDispatcher.Stats aiStats() { return ai == null ? null : ai.stats(); }
     public RemoteAuthorizationClient.Stats remoteStats() { return remote==null ? null : remote.stats(); }
     public RuleReloadService.Status maskingStatus() { return rules.maskingStatus(); }

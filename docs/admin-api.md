@@ -1,6 +1,6 @@
-# Ensure Console REST 契约（13B）
+# Ensure Console REST 契约（13C）
 
-前缀 `/api/admin`，31 个 HTTP 方法与路径组合（含两组同义查询）。UTF-8 JSON。客户端使用同源请求、携带会话 Cookie，禁用缓存。不将凭据、令牌、配置详情或原始错误写入日志或本地持久化。服务器生成 `X-Request-Id`，与响应体对应。
+前缀 `/api/admin`，32 个 HTTP 方法与路径组合（含两组同义查询）。UTF-8 JSON。客户端使用同源请求、携带会话 Cookie，禁用缓存。不将凭据、令牌、配置详情或原始错误写入日志或本地持久化。服务器生成 `X-Request-Id`，与响应体对应。
 
 ```json
 {"code":0,"message":"success","data":{"items":[],"total":0,"page":1,"pageSize":20},"requestId":"…"}
@@ -9,6 +9,20 @@
 成功一般 HTTP 200，空返回为 `data:null`。提交成功为 HTTP 202、`code:0`、`message:"AWAITING_PROXY"`。失败 `code` 为 HTTP 状态整数，`message` 为机器可读错误名。时间为 Unix 毫秒，ID 中管理员和审计流水使用数字，版本为正整数，草稿、历史及发布 ID 使用 UUID 字符串。详情仅在经过验证的规则与脱敏文档上提供 `content`，站点信息不返回服务凭据、密钥、账号摘要和配置文件路径。
 
 分页用 `?page=1&pageSize=20`，页码 1–100000，每页 1–100。服务端固定排序，拒绝 `sort`。用户按 ID、站点按站点标识升序，其他列表最近优先。分页返回如上，以下表格以「页」标注。
+
+## AI 识别实验
+
+`POST /lab/analyze` 要求 LAB_ANALYZE、登录会话及同源 CSRF 令牌。只接受 application/json，无查询参数。示例中的 version 需读自已生效的 MASKING_POLICIES 版本。
+
+```json
+{"site":"education","version":7,"route":"/api/research/projects","path":"/data/*/description","text":"星河计划已于上周向社会公开。","mode":"CONFIGURED","first":"PUBLIC","second":"PRIVATE"}
+```
+
+- 站点配置状态新增 labEnabled，表示管理端启用了实验通道。实际执行还要求站点开启 AI、在线回执为 APPLIED、版本和摘要一致且实例匹配。仅接受当前策略里的自由文本字段。mode 为 CONFIGURED、RULE_ONLY、MODEL_ONLY 或 HYBRID。条件取 PUBLIC、PRIVATE、MEMBER、DENIED、EXPORT。禁止附带身份属性和策略文档。
+- 结果 data 含 site、version、mode、model（本次加载的部署清单 SHA-256，纯规则为 null）、offsets、status、rules、predictions、branches、elapsedMs。耗时为代理实验计算时间。实体区间是原始 Unicode 码点 [start,end)，不返回实体原文属性。PROJECT 的 project.state 和 project.scores 来自模型。分数未经校准。两组 branches 依次给出实际虚构条件、字段 action、reason、output 和 traces。以字段结果为准，实体轨迹含策略编号、动作、匹配原因 reason 和资格依据 basis。
+- COMPLETE 仅说明已执行，不能保证无遗漏。EMPTY 正常保护隐藏，FALLBACK 表示区间或处理异常。仅规则模式不产生模型分数。未授权字段不进入该条件的策略执行，识别列表来自管理员主动提交的虚构实验输入。
+- 400 非法结构或输入，401 会话无效，403 权限不足或 CSRF 错误，409 版本漂移，413 请求过大，422 未配置字段、分词超长、容量超限或识别不完整，429 单槽繁忙，503 未启用、离线或推理失败，504 超时。返回统一 requestId，不缓存，不自动重试。
+- 外部客户监听器没有实验接口。独立回环通道仅接收实验请求，管理端不代理浏览器提交的 URL。管理审计仅记操作标识、站点、操作者、状态、时间及成功时的耗时与数量。实验正文、词元、分类明细及预览不落库。
 
 ## 运行统计
 
@@ -83,7 +97,7 @@
 
 服务端会话 `ENSURE_CONSOLE`，HttpOnly、SameSite=Strict、Path=/api/admin，闲置 20 分钟过期。登录前 GET 获取 CSRF，将 `data.token` 放入 `data.header` 指定的请求头（`X-CSRF-TOKEN`）。所有写操作含登录、注销都需要它。登录成功轮换会话 ID 并清除旧令牌，须重新 GET。注销或改密后重新建立会话。登录和改密共用每分钟 20 次的进程级上限。
 
-所有角色可读站点、配置和审计（SITE_READ、CONFIG_READ、AUDIT_READ）。AUDITOR 只能读和管理自身会话、密码。SECURITY_ADMIN 和 SUPER_ADMIN 另有 CONFIG_EDIT、CONFIG_PUBLISH、CONFIG_ROLLBACK，范围为全部受管站点。只有 SUPER_ADMIN 具备 ADMIN_MANAGE。下表「读、编辑、发布、回滚、管理」对应上述权限，认证类接口另标。请求字段均为必填，未列出时无需正文。
+所有角色可读站点、配置和审计（SITE_READ、CONFIG_READ、AUDIT_READ）。AUDITOR 只能读和管理自身会话、密码。SECURITY_ADMIN 和 SUPER_ADMIN 另有 CONFIG_EDIT、CONFIG_PUBLISH、CONFIG_ROLLBACK、LAB_ANALYZE，范围为全部受管站点。只有 SUPER_ADMIN 具备 ADMIN_MANAGE。下表「读、编辑、发布、回滚、管理」对应上述权限，认证类接口另标。请求字段均为必填，未列出时无需正文。
 
 |方法和路径|权限|请求 JSON 字段|data|
 |---|---|---|---|

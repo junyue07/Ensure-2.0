@@ -162,11 +162,13 @@ async function show(r: Revision, rollback = false) {
             <td>
               <button class="link" @click="show(r)">查看</button>
               <button
-                v-if="
-                  r.config_type === 'SECURITY_RULES' && s.can('CONFIG_ROLLBACK')
-                "
+                v-if="s.can('CONFIG_ROLLBACK')"
                 class="link"
-                :aria-label="'回滚规则 V' + r.version"
+                :aria-label="
+                  (r.config_type === 'SECURITY_RULES'
+                    ? '回滚规则 V'
+                    : '回滚脱敏 V') + r.version
+                "
                 @click="show(r, true)"
               >
                 回滚
@@ -233,7 +235,12 @@ async function show(r: Revision, rollback = false) {
     :path="'/revisions/' + target.revision_id + '/rollback'"
     :version="current"
     :title="
-      s.name(target.site_id) + ' · 回滚规则至 V' + target.version + ' 的内容'
+      s.name(target.site_id) +
+      ' · 回滚' +
+      kind(target.config_type) +
+      '至 V' +
+      target.version +
+      ' 的内容'
     "
     @close="
       target = undefined;

@@ -6,6 +6,8 @@ import {
   LayoutDashboard,
   Globe,
   ShieldCheck,
+  ScanEye,
+  FlaskConical,
   GitPullRequest,
   ScrollText,
   PanelLeft,
@@ -13,7 +15,7 @@ import {
   LogOut,
   KeyRound,
 } from "@lucide/vue";
-import logo from "./assets/brand/logo.6de15efa.webp";
+import Brand from "./Brand.vue";
 import { useSession } from "./api";
 const session = useSession(),
   router = useRouter(),
@@ -22,6 +24,8 @@ const nav = [
   ["/", "安全总览", LayoutDashboard],
   ["/sites", "站点管理", Globe],
   ["/rules", "防护规则", ShieldCheck],
+  ["/masking", "脱敏策略", ScanEye],
+  ["/lab", "AI 识别实验", FlaskConical],
   ["/publications", "配置发布", GitPullRequest],
   ["/operations", "操作审计", ScrollText],
 ] as const;
@@ -87,9 +91,7 @@ async function submit(action: string) {
 <template>
   <main v-if="ready && !session.identity" class="login">
     <form class="card" @submit.prevent="submit('login')">
-      <div class="brand">
-        <img :src="logo" alt="" /><strong>Ensure<small>CONSOLE</small></strong>
-      </div>
+      <Brand />
       <h1>登录管理平台</h1>
       <label
         >管理员账号<ElInput
@@ -118,11 +120,7 @@ async function submit(action: string) {
   <div v-if="session.identity" class="app" :class="{ collapsed, menu }">
     <div class="shade" @click="menu = false"></div>
     <aside>
-      <div class="brand">
-        <img :src="logo" alt="Ensure" /><strong
-          >Ensure<small>CONSOLE</small></strong
-        >
-      </div>
+      <Brand />
       <p>工作空间</p>
       <RouterLink
         v-for="[url, label, icon] in nav"

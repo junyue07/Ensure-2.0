@@ -105,6 +105,7 @@ class Catalog {
     Map<String,Object> status(String siteId,HotConfig type) {
         var head=head(siteId,type);
         var data=summary(head);
+        data.put("labEnabled",System.getenv("ENSURE_LAB_KEY_FILE") != null);
         data.put("matchesDisk",false);
         data.put("state","UNKNOWN");
         try {

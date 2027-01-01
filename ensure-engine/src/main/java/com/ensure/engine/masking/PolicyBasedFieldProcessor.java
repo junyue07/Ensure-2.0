@@ -158,7 +158,7 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
             var item = input.item();
             var detection = detections.get(item.itemId());
             try {
-                results.add(processField(batch, snapshot, input, contexts.get(item.itemId()), detection));
+                results.add(processField(batch, snapshot, input, contexts.get(item.itemId()), detection, null));
             } catch (RuntimeException invalid) {
                 if (modelIds.contains(item.itemId()) && detection.complete()) model.conflict();
                 audit.emit(batch, MASKING_FAILED, null, null, null, detection.complete()
@@ -177,9 +177,32 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
         }
     }
 
+    public record Trace(SensitiveEntity entity, MaskAction action, String policy, String reason, String basis) {}
+    public record Preview(FieldProcessingResult field, List<Trace> traces, String reason) {}
+
+    /** 仅用于隔离的虚构输入。复用同一组合、区间校验、策略和执行器，生产路径不创建明细。 */
+    public Preview preview(MaskingPolicySnapshot snapshot, TextCandidate item, AccessContext access,
+                           SensitiveDetector.Result rules, SensitiveDetector.Result predictions) {
+        if (!snapshot.enabled() || !access.canReadRecord() || !access.fieldAllowed())
+            return new Preview(hidden(item), List.of(), "DENIED");
+        var detection = rules == null ? Objects.requireNonNull(predictions)
+                : predictions == null ? rules : combine(rules, predictions);
+        var traces = new ArrayList<Trace>();
+        try {
+            var field = processField(new MaskingAudit.Batch("lab", snapshot.version(), System.nanoTime()), snapshot,
+                    new SensitiveDetector.Input(item, null), access, detection, traces);
+            String reason = field.fallback() ? "INVALID_FORMAT" : traces.isEmpty() ? "EMPTY"
+                    : snapshot.freeTextMode() == MaskingPolicySnapshot.FreeTextMode.STRICT ? "STRICT"
+                    : field.action() == MaskAction.HIDE ? "FIELD_HIDDEN" : "POLICY";
+            return new Preview(field, List.copyOf(traces), reason);
+        } catch (RuntimeException invalid) {
+            return new Preview(fallback(item), List.of(), detection.complete() ? "INVALID_ENTITY" : detection.status().name());
+        }
+    }
+
     private FieldProcessingResult processField(MaskingAudit.Batch batch, MaskingPolicySnapshot snapshot,
                                                 SensitiveDetector.Input input, AccessContext access,
-                                                SensitiveDetector.Result detection) {
+                                                SensitiveDetector.Result detection, List<Trace> traces) {
         var item = input.item();
         String text = item.originalText();
         if (!detection.complete()) throw new IllegalStateException("识别未完成");
@@ -188,6 +211,7 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
         if (input.declaredType() == null && snapshot.freeTextMode() == MaskingPolicySnapshot.FreeTextMode.STRICT) {
             for (var span : spans) {
                 var entity = span.entity();
+                if (traces != null) traces.add(new Trace(entity, MaskAction.HIDE, null, "STRICT", "STRICT"));
                 audit.emit(batch, SENSITIVE_DETECTED, entity, classifier.classify(entity.type(), access), null,
                         detection.status());
             }
@@ -212,11 +236,13 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
             var entity = span.entity();
             var level = classifier.classify(entity.type(), access);
             var decision = engine.decide(snapshot, entity, level, access);
+            boolean tightened = false;
             // 公开必须由业务方确认。模型只能收紧，不能把默认隐藏或规则替换提升为明文。
             if (level == SensitivityLevel.PUBLIC && entity.project() != null
                     && entity.project().state() != ProjectContext.State.DISCLOSED) {
                 var restricted = engine.decide(snapshot, entity, SensitivityLevel.CONFIDENTIAL, access);
                 if (restricted.action() == MaskAction.HIDE || decision.action() == MaskAction.KEEP) {
+                    tightened = true;
                     decision = restricted;
                     level = SensitivityLevel.CONFIDENTIAL;
                 }
@@ -231,6 +257,21 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
                 invalidFormat = true;
                 decision = new MaskDecision(entity.entityId(), MaskAction.HIDE, "hide", decision.policyId(),
                         "INVALID_FORMAT", snapshot.version());
+            }
+            if (traces != null) {
+                String tracedPolicy = decision.policyId();
+                String basis = decision.reasonCode();
+                if (access.scene() == AccessScene.EXPORT && basis.equals("EXPLICIT_DENY")) {
+                    basis = "EXPORT_HIDE";
+                } else if (entity.type() == SensitiveType.PROJECT && basis.equals("MATCH")) {
+                    if (decision.action() == MaskAction.KEEP && snapshot.policies().stream()
+                            .anyMatch(p -> p.membershipRequired() && p.policyId().equals(tracedPolicy))) {
+                        basis = "MEMBER";
+                    } else if (tightened) basis = "MODEL_RESTRICTED";
+                    else if (!access.published()) basis = "NOT_PUBLIC";
+                    else if (decision.action() == MaskAction.KEEP) basis = "PUBLIC_ALLOWED";
+                }
+                traces.add(new Trace(entity, decision.action(), decision.policyId(), decision.reasonCode(), basis));
             }
             audit.emit(batch, SENSITIVE_DETECTED, entity, level, decision, detection.status());
             // 显式拒绝和未匹配都覆盖整个字段，不能留下尚未识别的上下文片段。

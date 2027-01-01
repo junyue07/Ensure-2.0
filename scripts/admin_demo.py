@@ -351,7 +351,59 @@ def verify():
     print("PASS console, isolated logs, resources released")
 
 
+def verify_lab():
+    """只使用固定虚构示例和只读查询，不改业务数据或策略。"""
+    client = Console()
+    head = client.head(MASK)
+    check(head.get("labEnabled") and head["state"] == "ONLINE", "请先 StartLab")
+    def counts():
+        since = time.time() * 1000
+        def latest():
+            return client.call("/dashboard?range=1h")["sites"]
+        wait_for(lambda: all(s["last"] >= since for s in latest()), "等待两站采集", 25)
+        return {s["id"]: s["counts"] for s in latest()}
+    before = counts()
+    path = "/lab/analyze"
+    data = dict(site=A, version=head["version"], route=ms.PROJECTS, path="/data/*/description",
+                first="PUBLIC", second="PRIVATE", mode="CONFIGURED", text="星河计划已于上周向社会公开。")
+    client.call(path,"POST",dict(data, path="/missing"),422)
+    client.call(path,"POST",dict(data, text="林"*140),422)
+    client.call(path,"POST",dict(data, userId="fixture"),400)
+    for args,expected in [
+        ({}, ["KEEP","REPLACE"]),
+        (dict(text="项目云帆工程尚未公开。"), ["REPLACE","REPLACE"]),
+        (dict(text="项目云帆工程尚未公开。",first="MEMBER"), ["KEEP","REPLACE"]),
+        (dict(first="DENIED",second="EXPORT"), ["HIDE","HIDE"]),
+        (dict(text="今日会议议程调整，周五再讨论。"), ["HIDE","HIDE"]),
+    ]:
+        result = client.call(path,"POST",data | args)
+        actions = [b["action"] for b in result["branches"]]
+        check(result["model"] and result["version"] == data["version"] and actions == expected, "实验结果与演示策略不符")
+        print(A, "V", result["version"], result["mode"], result["status"], *actions)
+    check(counts() == before, "业务计数变化，请检查是否存在其他流量或窗口滚动")
+    print("PASS 实验与两站业务流量隔离")
+
+
 def main(action):
+    if action == "VerifyLab":
+        verify_lab()
+        return
+    if action == "StartLab":
+        check(not state(ADMIN) and not state("proxy"), "请先 Stop 关闭已启动的演示，再执行 StartLab")
+        import socket
+        with socket.socket() as probe_socket:
+            probe_socket.bind(('127.0.0.1', 18091))
+        key = LOCAL / "lab.key"
+        if not key.exists():
+            with key.open("xb") as out:
+                out.write(secrets.token_bytes(32))
+        check(key.stat().st_size == 32, "实验通道配置无效")
+        # 仅将文件位置传给代理和管理端，客户进程不接收实验配置。
+        for site in (A, B):
+            if not state(site):
+                ms.launch(site, managed=True)
+        os.environ["ENSURE_LAB_KEY_FILE"] = str(key)
+        action = "Start"
     if action=="StopProxy":
         stop("proxy")
         return

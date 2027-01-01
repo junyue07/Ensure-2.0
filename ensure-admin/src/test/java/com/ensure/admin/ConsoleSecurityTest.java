@@ -56,6 +56,13 @@ class ConsoleSecurityTest {
             a.call("POST","/auth/login",Map.of("username","console","password",password),403);
             a.login(password);
             b.login(password);
+            assertTrue(a.call("GET","/auth/me",null,200).get("permissions").toString().contains("LAB_ANALYZE"));
+            assertFalse(new Accounts.Principal(2,"reader","audit",Accounts.Role.AUDITOR,1).permissions().contains("LAB_ANALYZE"));
+            var input=Map.of("text","synthetic-only-not-for-audit");
+            a.call("POST","/lab/analyze",input,503);
+            b.csrf=null;
+            b.call("POST","/lab/analyze",input,403);
+            assertFalse(db.queryForList("select * from admin_operation_log").toString().contains(input.get("text")));
             a.call("GET","/users?pageSize=101",null,400);
             a.call("PUT","/auth/password",Map.of("currentPassword",password,"newPassword",next),200);
             b.call("GET","/auth/me",null,401);
