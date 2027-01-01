@@ -64,6 +64,8 @@ checkpoints/
 /models/
 /dataset/runs/
 /dataset/review*.json
+review-14a*.json
+ensure-14a*.zip
 pytorch_model*.bin
 *.gguf
 *.h5

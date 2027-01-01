@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>独立评测集 · 羽戍 Ensure</title>
+<style>
+*{box-sizing:border-box}
+:root{--green:#006e59;--line:#dbe5e4;--muted:#526972}
+body{margin:0;background:#f3f7f7;color:#193440;font:15px/1.65 "Microsoft YaHei",sans-serif}
+main{max-width:1150px;margin:auto;padding:30px 22px}
+.flex,header,footer,nav,.entry{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer,.spread{justify-content:space-between}
+header{padding-bottom:16px}
+h1,h2,p{margin:0}h1{font-size:25px}h2{font-size:16px}
+.brand{font:700 12px/2 monospace;letter-spacing:2px;color:var(--green)}
+small,.hint,summary{font-size:13px;color:var(--muted)}
+button,select,textarea,.pick{font:inherit;color:inherit;padding:7px 13px;border:1px solid #cbdad8;border-radius:8px;background:white}
+button,select,.pick,summary{cursor:pointer}
+button:hover:not(:disabled),.pick:hover{border-color:var(--green);color:var(--green);background:#eefaf5}
+button:disabled{opacity:.5;cursor:default}
+.primary{background:var(--green);color:white;border-color:var(--green)}
+:focus-visible{outline:3px solid #ffbe5a}
+[hidden]{display:none!important}
+.panel{background:white;border:1px solid var(--line);padding:20px;border-radius:14px}
+.grid{display:grid;grid-template-columns:234px minmax(0,1fr);gap:16px;align-items:start}
+#notice{margin:0 0 16px;min-height:25px;color:var(--green);overflow-wrap:anywhere}
+#notice.bad{color:#a53b1f}
+#pages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:14px 0}
+#pages button{font:14px/32px monospace;padding:0;border-radius:6px}
+#pages .confirmed,.active{color:var(--green);background:#e2f5ee}
+#pages .conflict,.flag{color:#994308;background:#fff2d9}
+#pages [aria-current=true]{background:#195967;color:white}
+progress{accent-color:var(--green);width:100%;height:9px;margin:12px 0}
+#counts{display:grid;grid-template-columns:1fr 1fr;line-height:2;font-size:14px}
+#filter,textarea{width:100%}
+#text{font-size:20px;line-height:2;white-space:pre-wrap;overflow-wrap:anywhere;padding:17px 20px;background:#f5f8fa;border-radius:9px;margin:14px 0;user-select:text}
+#text::selection,#text *::selection{background:#1e637d;color:white}
+mark{background:#bcefe1;color:inherit;border-bottom:2px solid #278870}
+mark.PERSON{background:#dbe6ff;border-color:#5488d6}
+mark.ORGANIZATION{background:#ffe8bb;border-color:#cc8d26}
+.entry{font-size:14px;border-bottom:1px solid #e7eded;padding:9px 0;overflow-wrap:anywhere}
+.entry button{margin-left:auto;font-size:13px;padding:3px 9px}
+#contrast{margin-top:16px;background:#f8faf9;padding:12px;border-left:3px solid var(--green)}
+#contrast p{font-size:14px;overflow-wrap:anywhere}
+#contrast b{display:inline-block;width:68px}
+#instructions{margin-top:12px}
+textarea{resize:vertical;font-size:14px;min-height:54px}
+label.note{display:block;margin:14px 0 4px}
+footer{margin:15px 0 0}
+#pick{color:#175872;font-size:14px;overflow-wrap:anywhere}
+@media(max-width:790px){main{padding:14px}.panel{padding:14px}.grid{grid-template-columns:1fr}#pages{max-height:82px;overflow:auto;grid-template-columns:repeat(7,1fr)}#text{font-size:18px}#counts{line-height:1.5}}
+</style>
+<main>
+<header><div><div class="brand">ENSURE / 14A</div><h1>独立评测集 · 人工盲审</h1></div>
+<nav><button id="restore">恢复进度</button><input type="file" id="file" hidden accept=".json">
+<button id="save" class="primary">导出进度</button></nav></header>
+<div role="status" id="notice">正在校验候选摘要…</div>
+<div class="grid" id="workspace" hidden>
+<aside class="panel">
+<h2 id="total"></h2><div id="counts"></div><progress id="progress" value="0" max="60"></progress>
+<select aria-label="筛选复核状态" id="filter"><option value="">全部状态</option><option value="pending">待复核</option><option value="conflict">待裁定</option><option value="confirmed">已确认</option><option value="modified">已修改拟标</option></select>
+<div id="pages"></div>
+<small>绿色 ✓ 已确认　橙色 ? 待裁定<br>只在内存中编辑，关闭前请导出。<br>恢复时选择上次导出的 JSON。</small>
+</aside>
+<section class="panel">
+<div id="empty" hidden>此筛选下没有记录，请切换复核状态。</div>
+<div id="editor">
+<div class="flex spread"><h2 id="stage"></h2><small id="pos"></small></div>
+<p id="text"></p>
+<p id="pick">拖选原文片段，再选类型并添加。每次出现分别标注。</p>
+<div class="flex" style="margin:10px 0">
+<select id="kind" aria-label="实体类型"><option value="PROJECT">科研项目</option><option value="PERSON">人名</option><option value="ORGANIZATION">机构全称</option></select>
+<select id="state" aria-label="公开状态"><option value="">选择公开状态</option><option value="DISCLOSED">已公开</option><option value="UNDISCLOSED">未公开</option><option value="PLANNED">计划首次公开</option><option value="UNKNOWN">无法确定</option></select>
+<button id="add">添加标注</button><button id="none">无目标实体</button>
+</div>
+<div id="draft"></div>
+<details id="instructions"><summary>边界和公开状态如何判断？</summary>
+<p class="hint">标全名，排除头衔、外围引号和泛称；具体专名中的后缀保留。每次具名出现分别选取。重复提及可各自标注。坐标按原文 Unicode 码点左闭右开。撤销后重新选区可修改范围。</p>
+<p class="hint">按项目名称或存在是否已向公众披露判断。历史公开后撤回仍属已公开。仅内部且无有效公开安排为未公开。有未来首次披露安排为计划首次公开。证据不足或矛盾选无法确定。成果状态不代表项目状态。标注规则仍有歧义时请标待裁定。</p></details>
+<div id="contrast" hidden></div>
+<label class="note hint" for="note">本机备注（可选，请勿填写真实个人信息）</label>
+<textarea id="note" rows="2" maxlength="1500"></textarea>
+<footer><nav><button id="prev">上一条</button><button id="next">下一条</button></nav>
+<nav><button class="flag" id="flag">待裁定</button><button id="submit" class="primary">提交初判</button></nav></footer>
+</div></section></div>
+</main>
+<script>
+"use strict";
+const digest="@@HASH@@", batch="@@BATCH@@", version="@@VERSION@@";
+const $=id=>document.getElementById(id);
+const labels={confirmed:"已确认",conflict:"待裁定",pending:"待复核"};
+const names={PERSON:"人名",ORGANIZATION:"机构",PROJECT:"项目",DISCLOSED:"已公开",UNDISCLOSED:"未公开",UNKNOWN:"无法确定",PLANNED:"计划首次公开"};
+const hint="拖选原文片段，再选类型并添加。每次出现分别标注。";
+const same=(a,b)=>a?.length===b?.length && a?.every((x,i)=>Object.keys(x).every(k=>x[k]===b[i][k]));
+const changed=i=>records[i].status==="confirmed"&&!same(records[i].draft,rows[i].entities);
+let rows=[],records=[],current=0,visible=[],selection=null,dirty=false;
+function say(s,bad=false){$("notice").classList.toggle("bad",bad);$("notice").textContent=s}
+function node(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
+function need(ok){if(!ok)throw Error("版本、摘要、记录 ID 或标注无效")}
+function keys(obj,fields){need(obj&&Object.keys(obj).length===fields.length&&fields.every(k=>Object.hasOwn(obj,k)))}
+function entities(es,text){
+  need(Array.isArray(es));let cursor=0;
+  for(const e of es){
+    const isProject=e.type==="PROJECT";
+    keys(e,["type","start","end","surface",...(isProject?["disclosure"]:[])]);
+    need(["PROJECT","PERSON","ORGANIZATION"].includes(e.type));
+    if(isProject)need(["DISCLOSED","UNDISCLOSED","PLANNED","UNKNOWN"].includes(e.disclosure));
+    need(Number.isInteger(e.start)&&Number.isInteger(e.end)&&cursor<=e.start&&e.start<e.end&&
+      e.end<=Array.from(text).length&&e.surface.trim()&&Array.from(text).slice(e.start,e.end).join("")===e.surface);
+    cursor=e.end;
+  }
+}
+function validate(data){
+  keys(data,["batch","schema","candidates_sha256","records"]);
+  need(data.schema===version&&data.batch===batch&&data.candidates_sha256===digest);
+  need(Array.isArray(data.records)&&data.records.length===rows.length);
+  data.records.forEach((r,i)=>{
+    keys(r,["id","initial","draft","status","note"]);
+    need(r.id===rows[i].id&&typeof r.note==="string"&&r.note.length<=1500&&typeof r.status==="string"&&Object.hasOwn(labels,r.status));
+    for(const list of [r.initial,r.draft])if(list!==null)entities(list,rows[i].text);
+    need(r.status!=="confirmed"||(r.initial!==null&&r.draft!==null));
+  })
+}
+function drawList(){
+  const count=key=>records.filter(r=>r.status===key).length;
+  $("total").textContent="复核范围 · "+rows.length+" 篇";
+  $("counts").replaceChildren(...["已确认 "+count("confirmed"), "待复核 "+count("pending"),
+    "待裁定 "+count("conflict"), "修改 "+records.filter((_,i)=>changed(i)).length].map(s=>node("span",s)));
+  $("progress").value=count("confirmed");
+  const filter=$("filter").value;
+  visible=records.map((r,i)=>i).filter(i=>!filter||(filter==="modified"?changed(i):records[i].status===filter));
+  if(!visible.includes(current)) current=visible[0];
+  $("pages").replaceChildren();
+  for(const i of visible){
+    const r=records[i],b=node("button",String(i+1).padStart(2,"0")+(r.status==="confirmed"?"✓":r.status==="conflict"?"?":""));
+    b.title=labels[r.status];b.className=r.status;b.setAttribute("aria-current",String(i===current));
+    b.onclick=()=>{current=i;render()};$("pages").append(b)
+  }
+  $("empty").hidden=!!visible.length;$("editor").hidden=!visible.length;
+}
+const title=e=>names[e.type]+"「"+e.surface+"」 ["+e.start+", "+e.end+")"+(e.disclosure?" · "+names[e.disclosure]:"");
+function render(){
+  drawList();selection=null;$("pick").textContent=hint;$("state").value="";
+  if(!visible.length)return;
+  const r=records[current],row=rows[current],blind=r.initial===null;
+  $("stage").textContent=(blind?"01　独立初判":"02　核对与裁定")+"　·　"+labels[r.status];
+  $("pos").textContent="第 "+(current+1)+" 篇 / "+rows.length;
+  $("note").value=r.note;
+  const chars=Array.from(row.text),text=$("text");text.replaceChildren();
+  let cursor=0;
+  $("draft").replaceChildren();
+  if(r.draft?.length===0)$("draft").textContent="已选择无目标实体";
+  for(const [i,e] of (r.draft||[]).entries()){
+    text.append(chars.slice(cursor,e.start).join(""));
+    const mark=node("mark",e.surface);mark.className=e.type;text.append(mark);cursor=e.end;
+    const line=node("div",title(e)),remove=node("button","撤销此段");
+    line.className="entry";
+    remove.onclick=()=>{r.draft.splice(i,1);if(!r.draft.length)r.draft=null;edit()};
+    line.append(remove);$("draft").append(line)
+  }
+  text.append(chars.slice(cursor).join(""));
+  $("none").disabled=!!r.draft?.length;
+  const panel=$("contrast");panel.hidden=blind;panel.replaceChildren();
+  if(!blind){
+    const match=same(r.draft,row.entities);
+    panel.append(node("h2",r.draft===null?"请重新标注":match?"当前作答与拟标一致":"存在差异，请核实后裁定"));
+    for(const [caption,spans] of [["初判",r.initial],["拟标",row.entities],["当前",r.draft]]){
+      const p=node("p","");p.append(node("b",caption),spans===null?"尚未填写":spans.map(title).join("；")||"无目标实体");
+      panel.append(p)
+    }
+    panel.append(node("small","以当前作答为准。如需改标，请撤销对应片段，再选取并添加。"))
+  }
+  $("submit").textContent=blind?"提交初判":"确认当前裁定";
+  $("submit").disabled=r.draft===null||r.status==="confirmed";
+  $("prev").disabled=visible.indexOf(current)===0;
+  $("next").disabled=visible.indexOf(current)===visible.length-1;
+}
+function edit(){
+  const r=records[current];
+  if(r.status==="confirmed"||r.initial!==null)r.status="conflict";
+  dirty=true;
+  if(!["",r.status].includes($("filter").value))$("filter").value="";
+  render();say("更改仅保存在当前页，请及时导出。")
+}
+function select(){
+  const s=window.getSelection(),root=$("text");
+  if(!s.rangeCount||s.isCollapsed)return;
+  const r=s.getRangeAt(0);
+  if(!root.contains(r.startContainer)||!root.contains(r.endContainer))return;
+  // 浏览器 Range 端点为 UTF-16，取前缀的码点数，不用字符串搜索重复词。
+  const prefix=document.createRange();prefix.selectNodeContents(root);prefix.setEnd(r.startContainer,r.startOffset);
+  const start=Array.from(prefix.toString()).length,surface=r.toString(),end=start+Array.from(surface).length;
+  selection=null;
+  if(!surface.trim()||Array.from(rows[current].text).slice(start,end).join("")!==surface)return;
+  selection={start,end,surface};$("pick").textContent="已选「"+surface+"」 ["+start+", "+end+")";
+}
+$("text").onmouseup=select;$("text").onkeyup=select;
+document.addEventListener("selectionchange",select);
+$("kind").onchange=()=>{$("state").hidden=$("kind").value!=="PROJECT"};
+$("add").onclick=()=>{
+  if(!selection)return say("请先在原文中选择片段。",true);
+  const e={...selection,type:$("kind").value},r=records[current];
+  if(e.type==="PROJECT"){
+    if(!$("state").value)return say("请指定这个项目的公开状态。",true);
+    e.disclosure=$("state").value
+  }
+  const proposed=[...(r.draft||[]),e].sort((a,b)=>a.start-b.start);
+  try{entities(proposed,rows[current].text)}catch{return say("片段重叠或边界不正确，请重新选取。",true)}
+  r.draft=proposed;edit()
+};
+$("none").onclick=()=>{records[current].draft=[];edit()};
+$("flag").onclick=()=>{
+  records[current].status="conflict";dirty=true;render();say("已加入待裁定，解决前不得封存。")
+};
+$("submit").onclick=()=>{
+  const r=records[current];if(!r||r.draft===null)return;
+  dirty=true;
+  if(r.initial===null){
+    r.initial=JSON.parse(JSON.stringify(r.draft));
+    if(!same(r.initial,rows[current].entities))r.status="conflict";
+    if(!["",r.status].includes($("filter").value))$("filter").value="";say("初判已保留，请对照后确认。")
+  }else{
+    r.status="confirmed";say("本条已确认。请及时导出进度。")
+  }
+  render()
+};
+$("filter").onchange=render;
+for(const [id,d] of [["prev",-1],["next",1]])$(id).onclick=()=>{current=visible[visible.indexOf(current)+d];render()};
+$("save").onclick=()=>{
+  const data={schema:version,batch,candidates_sha256:digest,records};
+  validate(data);
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+  const a=document.createElement("a");a.href=url;a.download="review-14a.json";a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);dirty=false;
+  say("请确认 review-14a.json 已保存。再次打开请恢复最新导出，不会自动保存。")
+};
+$("restore").onclick=()=>$("file").click();
+$("file").onchange=async event=>{
+  const file=event.target.files[0];event.target.value="";
+  if(!file)return;
+  try{
+    need(file.size<2000000);
+    const raw=await file.text(),data=JSON.parse(raw);
+    // 仅接受此工具完整导出的原始 JSON，重复属性经解析后无法按原样回写。
+    need(JSON.stringify(data,null,2)===raw.replace(/\r\n/g,"\n").trim());
+    validate(data);
+    if(dirty&&!confirm("有未导出的更改，确定用所选文件替换当前进度？"))return;
+    records=data.records;$("filter").value="";current=records.findIndex(r=>r.status!=="confirmed");
+    dirty=false;render();say("已恢复全部记录和备注。")
+  }catch{say("拒绝导入：请使用同批次完整导出的原始文件。现有进度未变。",true)}
+};
+window.onbeforeunload=e=>{if(dirty){e.returnValue=true;e.preventDefault()}};
+(async()=>{
+  $("restore").disabled=$("save").disabled=true;
+  const bytes=Uint8Array.from(atob("@@PAYLOAD@@"),c=>c.charCodeAt(0));
+  const check=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
+  need(check===digest);
+  rows=new TextDecoder("utf8",{fatal:true}).decode(bytes).trimEnd().split("\n").map(line=>JSON.parse(line));
+  need(rows.length===60&&new Set(rows.map(r=>r.id)).size===rows.length);
+  records=rows.map(row=>({id:row.id,initial:null,draft:null,status:"pending",note:""}));
+  $("workspace").hidden=false;
+  $("restore").disabled=$("save").disabled=false;
+  render();say("候选摘要已核验 · "+digest.slice(0,12)+"　初判前不显示拟标，复核结果只保存在本机。")
+})().catch(()=>say("未载入独立候选，请打开生成的 review-14a.html，或检查摘要与本地浏览器支持。",true));
+</script>
+</html>
