@@ -50,22 +50,44 @@ class LabApi {
             require(Boolean.TRUE.equals(head.get("matchesDisk")) && "APPLIED".equals(receipt.result()) && receipt.loadedVersion()==input.version()
                     && receipt.loadedSha256().equals(head.get("sha256"))
                     && Objects.equals(head.get("confirmed_version"),input.version()),409,"STALE");
-            var answer = exchange(new Request(input,receipt.loadedSha256(),now(),id(),receipt.instanceId()));
+            long sent=System.nanoTime();
+            JsonNode answer;
+            try {
+                answer = exchange(new Request(input,receipt.loadedSha256(),now(),id(),receipt.instanceId()));
+            } catch(Problem failure) {
+                throw diagnostic(req,failure.status,failure.getMessage(),start,(System.nanoTime()-sent)/1_000_000,null);
+            }
+            long wait=(System.nanoTime()-sent)/1_000_000;
             if (answer.has("error")) {
                 String code = answer.path("error").asText();
-                throw new Problem(switch(code) {
+                throw diagnostic(req,switch(code) {
                     case "STALE" -> 409;
-                    case "TIMEOUT" -> 504;
+                    case "PROXY_TIMEOUT","TIMEOUT" -> 504;
                     case "FIELD","TOO_LONG","LIMIT_EXCEEDED","INVALID_INPUT","INCOMPLETE" -> 422;
                     default -> 503;
-                },code);
+                },code,start,wait,answer);
             }
             require(answer.path("site").asText().equals(input.site()) && answer.path("version").asLong()==input.version(),
                     409,"STALE");
-            req.setAttribute("summary","ms="+(now()-start)+", count="+
-                    (answer.path("rules").size()+answer.path("predictions").size()));
+            req.setAttribute("summary","ms="+(now()-start)+",wait="+wait+",queue="+answer.path("queueMs").asLong()
+                    +",proxy="+answer.path("proxyMs").asLong()+",model="+answer.path("modelMs").asLong()
+                    +",count="+(answer.path("rules").size()+answer.path("predictions").size()));
+            ((com.fasterxml.jackson.databind.node.ObjectNode)answer)
+                    .put("experimentId",Objects.toString(req.getAttribute("rid")))
+                    .put("adminMs",now()-start).put("waitMs",wait)
+                    .put("overheadMs",Math.max(0,wait-answer.path("proxyMs").asLong()-answer.path("queueMs").asLong()));
             return ok(req,answer);
         } finally { slot.release(); }
+    }
+
+    private Problem diagnostic(HttpServletRequest req,int status,String code,long start,long wait,JsonNode answer) {
+        var data=json.createObjectNode().put("adminMs",now()-start).put("waitMs",wait);
+        if(answer!=null && answer.has("queueMs"))
+            data.put("queueMs",answer.path("queueMs").asLong()).put("observedMs",answer.path("observedMs").asLong());
+        req.setAttribute("summary",code+",ms="+(now()-start)+",wait="+wait+
+                ",queue="+data.path("queueMs").asLong(-1)+",observed="+data.path("observedMs").asLong(-1));
+        req.setAttribute("labDiagnostic",data);
+        return new Problem(status,code);
     }
 
     private JsonNode exchange(Request data) {
@@ -78,11 +100,12 @@ class LabApi {
                     .POST(HttpRequest.BodyPublishers.ofByteArray(request)).build();
             var res = client.send(call,HttpResponse.BodyHandlers.ofByteArray());
             require(res.statusCode()!=429,429,"LAB_BUSY");
-            require(res.statusCode()!=504,504,"TIMEOUT");
+            require(res.statusCode()!=504,504,"PROXY_TIMEOUT");
             require(res.statusCode()==200 && res.body().length<=262144 &&
                     channel.verify(res.headers().firstValue("X-Lab").orElse(null),signature,res.body()),503,"LAB_OFFLINE");
             return json.readTree(res.body());
-        } catch (HttpTimeoutException timeout) { throw new Problem(504,"TIMEOUT"); }
+        } catch (HttpConnectTimeoutException timeout) { throw new Problem(504,"CONNECT_TIMEOUT"); }
+        catch (HttpTimeoutException timeout) { throw new Problem(504,"ADMIN_TIMEOUT"); }
         catch (InterruptedException cancelled) { Thread.currentThread().interrupt(); throw new Problem(503,"LAB_OFFLINE"); }
         catch (IOException failure) { throw new Problem(503,"LAB_OFFLINE"); }
     }

@@ -61,6 +61,18 @@ const bars = computed(
       ["整字段隐藏", c.value?.hidden],
     ] as const,
 );
+function audit(
+  view: string,
+  expected: number | null | undefined,
+  siteId = s.selected,
+) {
+  const r = report.value;
+  if (!r || expected == null || !s.can("AUDIT_READ")) return;
+  router.push({
+    path: "/audit",
+    query: { view, siteId, from: r.start, to: r.cutoff, expected },
+  });
+}
 function pct(n?: number) {
   const total = fieldCount(c.value);
   return total && n != null ? +((100 * n) / total).toFixed(1) : null;
@@ -235,7 +247,14 @@ function rules(id: string) {
         >
           <component :is="icon" :class="'symbol s' + i" />{{ label
           }}<strong
-            >{{ fmt(value) }} <small>{{ unit }}</small></strong
+            ><button
+              :disabled="value == null || !s.can('AUDIT_READ')"
+              :aria-label="'追踪' + label"
+              @click="audit(['all', 'blocked', 'masked', 'fields'][i]!, value)"
+            >
+              {{ fmt(value) }}
+            </button>
+            <small>{{ unit }}</small></strong
           ><small>{{ hint }}</small>
         </div>
       </section>
@@ -271,7 +290,13 @@ function rules(id: string) {
           </div>
         </div>
         <div class="row rule">
-          异常保护回退<b>{{ fmt(c?.fallback) }} 次</b>
+          异常保护回退<button
+            class="link"
+            :disabled="c == null || !s.can('AUDIT_READ')"
+            @click="audit('fallback', c?.fallback)"
+          >
+            {{ fmt(c?.fallback) }} 次
+          </button>
         </div>
       </section>
       <section class="card" :class="{ wide: home }">
@@ -288,6 +313,7 @@ function rules(id: string) {
                 <th>请求</th>
                 <th>拦截</th>
                 <th>脱敏响应</th>
+                <th>回退</th>
                 <th>规则 / 脱敏</th>
                 <th></th>
               </tr>
@@ -308,9 +334,42 @@ function rules(id: string) {
                     >{{ x.covered }}/{{ report.trend.length }} 分钟</small
                   >
                 </td>
-                <td>{{ fmt(x.counts?.requests) }}</td>
-                <td>{{ fmt(x.counts?.blocked) }}</td>
-                <td>{{ fmt(x.counts?.masked) }}</td>
+                <td>
+                  <button
+                    :disabled="!x.counts || !s.can('AUDIT_READ')"
+                    class="link"
+                    @click="audit('all', x.counts?.requests, x.id)"
+                  >
+                    {{ fmt(x.counts?.requests) }}
+                  </button>
+                </td>
+                <td>
+                  <button
+                    :disabled="!x.counts || !s.can('AUDIT_READ')"
+                    class="link"
+                    @click="audit('blocked', x.counts?.blocked, x.id)"
+                  >
+                    {{ fmt(x.counts?.blocked) }}
+                  </button>
+                </td>
+                <td>
+                  <button
+                    :disabled="!x.counts || !s.can('AUDIT_READ')"
+                    class="link"
+                    @click="audit('masked', x.counts?.masked, x.id)"
+                  >
+                    {{ fmt(x.counts?.masked) }}
+                  </button>
+                </td>
+                <td>
+                  <button
+                    class="link"
+                    :disabled="!x.counts || !s.can('AUDIT_READ')"
+                    @click="audit('fallback', x.counts?.fallback, x.id)"
+                  >
+                    {{ fmt(x.counts?.fallback) }}
+                  </button>
+                </td>
                 <td>
                   {{ version(x.id, "SECURITY_RULES") }} /
                   {{ version(x.id, "MASKING_POLICIES") }}

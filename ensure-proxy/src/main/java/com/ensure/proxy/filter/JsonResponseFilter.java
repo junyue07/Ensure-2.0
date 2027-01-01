@@ -83,6 +83,7 @@ public final class JsonResponseFilter implements ResponseFilter {
 
         var mask=exchange.snapshot==null ? null : exchange.snapshot.masking();
         // 第一次切换负责解析与启动批处理，第二次切换避免在异步回调的网络线程中重建 JSON。
+        exchange.trail.stage="JSON_PARSE";
         return Mono.fromCallable(() -> {
                     var types = reply.headers().getAll("Content-Type");
                     if (types.size() != 1 || !JSON.matcher(types.getFirst().strip()).matches()
@@ -92,18 +93,20 @@ public final class JsonResponseFilter implements ResponseFilter {
                     if (reply.body().length > limit) throw new ProxyFailure(RESPONSE_SIZE);
                     return JsonFieldBatch.parse(mapper, policy, exchange.requestId, pointers, reply.body());
                 }).subscribeOn(workers)
+                .doOnNext(batch -> exchange.trail.stage="PROCESSING")
                 .flatMap(batch -> (remote!=null ? remote.authorize(exchange,route,batch.root(),
                                 bindings.size()==1 ? bindings.getFirst() : null)
                         .flatMap(provider->Mono.fromFuture(((PolicyBasedFieldProcessor)processor)
-                                .process(exchange.requestId,route,batch.items(),provider,mask)))
+                                .process(exchange.requestId,route,batch.items(),provider,mask,exchange.trail)))
                         : Mono.fromFuture(!(processor instanceof PolicyBasedFieldProcessor)
                         ? processor.process(exchange.requestId, route, batch.items())
                         : ((PolicyBasedFieldProcessor) processor).process(exchange.requestId, route, batch.items(),
-                            auth==null ? null : RecordAuthorization.bind(auth, exchange.identity(), route, batch.root()),mask)))
+                            auth==null ? null : RecordAuthorization.bind(auth, exchange.identity(), route, batch.root()),mask,exchange.trail)))
                         .switchIfEmpty(Mono.error(() -> new ProxyFailure(RESPONSE_PROCESSING)))
                         .publishOn(workers)
                         .map(results -> {
                             try {
+                                exchange.trail.stage="REBUILD";
                                 var rebuilt=batch.rebuild(mapper, policy, results, limit);
                                 if (transport!=null) transport.masked.add(results.stream().filter(r ->
                                         r.processingStatus()!=com.ensure.contracts.ProcessingStatus.KEEP).count());

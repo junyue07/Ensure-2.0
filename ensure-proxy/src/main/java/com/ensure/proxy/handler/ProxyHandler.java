@@ -47,9 +47,12 @@ public final class ProxyHandler {
     public Mono<Void> handle(HttpServerRequest req, HttpServerResponse res) {
         if (config.transport()!=null) config.transport().requests.increment();
         var exchange = new ProxyExchange(req, config.origin(),config.siteId(),rules==null ? null : rules.snapshot());
+        exchange.trail.mode=config.remote()!=null?"REMOTE":config.auth()!=null?"LOCAL":"PASSTHROUGH";
         // 所有可恢复错误在提交前转换。写出阶段失败时禁止再次发送错误正文。
         return Mono.defer(() -> process(req, exchange))
                 .onErrorResume(error -> {
+                    exchange.trail.error=error instanceof ProxyFailure ? error.getMessage() : "INTERNAL";
+                    if(exchange.trail.error.startsWith("CUSTOMER_")) exchange.trail.auth=exchange.trail.error;
                     res.keepAlive(false);
                     return Mono.just(ProxyFailure.response(error, exchange.requestId));
                 })
@@ -68,6 +71,13 @@ public final class ProxyHandler {
         if (!METHODS.contains(exchange.method)) throw new ProxyFailure(METHOD);
         if (!exchange.rawUri.startsWith("/") || exchange.rawUri.contains("#")
                 || exchange.requestHeaders.contains("Upgrade")) throw new ProxyFailure(TARGET);
+        try {
+            String path=com.ensure.engine.SecurityRequestContext.decodedPath(exchange.rawUri);
+            if(config.responsePolicy().routes().containsKey(path) ||
+                    config.remote()!=null && config.remote().publicPaths().contains(path)) {
+                exchange.trail.route=path;
+            }
+        } catch (IllegalArgumentException ignored) { /* 未匹配的 URI 不进入审计 */ }
         if (!HttpMessage.identity(exchange.requestHeaders)) throw new ProxyFailure(ENCODING);
         String length = exchange.requestHeaders.get("Content-Length");
         int limit = config.auth() != null && exchange.rawUri.startsWith("/auth/")
@@ -84,7 +94,7 @@ public final class ProxyHandler {
             // 每个实际执行的过滤器独享一份副本，上游始终收到原始字节。
             chain = chain.switchIfEmpty(Mono.defer(() -> filter.filter(exchange, body.clone())));
         }
-        return limitWait(chain).switchIfEmpty(Mono.defer(() -> upstream.forward(exchange, body)));
+        return limitWait(chain).switchIfEmpty(Mono.defer(() -> { exchange.trail.attempted=true; return upstream.forward(exchange, body); }));
     }
 
     private Mono<ProxyResponse> filterResponse(ProxyExchange exchange, ProxyResponse reply) {

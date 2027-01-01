@@ -80,6 +80,7 @@ public final class WafRequestFilterAdapter implements RequestFilter {
 
     /** Mono.fromCallable 将 null 转为空结果，沿用代理的继续执行语义。 */
     private ProxyResponse inspect(ProxyExchange exchange, byte[] body) {
+        exchange.trail.checked=true;
         total.increment();
         // 本次检测从封禁检查到最后一条规则始终持有同一个已发布版本。
         var active = exchange.snapshot==null ? chain.active() : exchange.snapshot.active();
@@ -124,6 +125,7 @@ public final class WafRequestFilterAdapter implements RequestFilter {
 
         var decision = chain.evaluate(context, active.rules());
         for (var hit : decision.hits()) {
+            exchange.trail.hit(hit.ruleId(),hit.ruleType().name(),hit.action().name());
             boolean alert = hit.action() == SecurityAction.ALERT;
             if (alert) alerts.increment();
             publish(new SecurityEvent(UUID.randomUUID(), exchange.requestId, hit.ruleId(), hit.ruleType(),

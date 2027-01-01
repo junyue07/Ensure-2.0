@@ -51,7 +51,7 @@ final class LabServer implements AutoCloseable {
                                     res.header("X-Lab",channel.sign(signature,reply));
                                     return res.sendByteArray(Mono.just(reply)).then();
                                 }).onErrorResume(error -> res.hasSentHeaders() ? Mono.empty() :
-                                        res.status(error instanceof RejectedExecutionException ? 429 : 504).send().then());
+                                        res.status(error instanceof RejectedExecutionException ? 429 : 503).send().then());
                             });
                 }).bindNow();
     }
@@ -59,11 +59,17 @@ final class LabServer implements AutoCloseable {
     // 零等待队列。超时后 JNI 实际返回才释放工作槽及模型租约。
     private Mono<byte[]> execute(byte[] bytes) {
         var cancelled = new AtomicBoolean();
-        long deadline = System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+        var began = new java.util.concurrent.atomic.AtomicLong();
+        // 仅允许隔离验收缩短实验上限。客户通道不读取此参数。
+        long budget = Math.clamp(Long.getLong("ensure.lab.timeoutMs",2000L),1,2000);
+        long submitted = System.nanoTime();
+        long deadline = submitted+TimeUnit.MILLISECONDS.toNanos(budget);
         return Mono.<byte[]>create(sink -> {
             sink.onCancel(()->cancelled.set(true));
             worker.execute(()->{
                 try {
+                    long started = System.nanoTime();
+                    began.set(started);
                     Request request = json.readValue(bytes, Request.class);
                     var input = request.input();
                     long now = System.currentTimeMillis();
@@ -86,17 +92,29 @@ final class LabServer implements AutoCloseable {
                                 () -> cancelled.get() || System.nanoTime()>=deadline);
                         if (site.app().confirmedMask(input.version(),request.digest()) != snapshot)
                             throw new IllegalArgumentException("STALE");
-                        sink.success(json.writeValueAsBytes(result));
+                        var output = (com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(result);
+                        output.put("queueMs",(started-submitted)/1_000_000);
+                        output.put("proxyMs",(System.nanoTime()-started)/1_000_000);
+                        sink.success(json.writeValueAsBytes(output));
                     }
                 } catch (RejectedExecutionException busy) { sink.error(busy); }
                 catch (Exception | LinkageError ex) {
                     String code = ex instanceof IllegalArgumentException && List.of("FIELD","STALE","AI_OFF",
                             "INVALID_INPUT","TOO_LONG","LIMIT_EXCEEDED","INCOMPLETE","TIMEOUT","INVALID_ENTITY")
                             .contains(Objects.toString(ex.getMessage(),"")) ? ex.getMessage() : "INFERENCE_FAILED";
-                    sink.success(("{\"error\":\""+code+"\"}").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    sink.success(failure(code,submitted,began.get()));
                 }
             });
-        }).timeout(Duration.ofSeconds(2));
+        }).timeout(Duration.ofMillis(budget))
+          .onErrorResume(TimeoutException.class,e -> Mono.just(failure("PROXY_TIMEOUT",submitted,began.get())));
+    }
+
+    // 只返回已经观测到的时间，取消时不能推断 JNI 的实际结束时刻。
+    private byte[] failure(String code,long submitted,long began) {
+        var result=json.createObjectNode().put("error",code);
+        if(began!=0) result.put("queueMs",(began-submitted)/1_000_000)
+                .put("observedMs",(System.nanoTime()-began)/1_000_000);
+        return result.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     }
 
     @Override public void close() {

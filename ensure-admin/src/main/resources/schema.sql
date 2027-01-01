@@ -55,4 +55,15 @@ create table if not exists admin_operation_log (
  operation varchar(48) not null, object_id varchar(128), site_id varchar(48), result int not null,
  created_at bigint not null, request_id varchar(36) not null, summary varchar(128)
 );
+create table if not exists audit_request (
+ request_id uuid primary key, site varchar(48) not null, ended bigint not null, started bigint not null,
+ method varchar(10), route varchar(1024), status int, duration bigint, disposition varchar(32), waf varchar(16),
+ changes int, fallback boolean, failure varchar(64), actions varchar(256), entities varchar(512), causes varchar(2048),
+ truncated int, payload varchar(32768) not null
+);
+create index if not exists audit_site_time on audit_request(site,ended,request_id);
+create index if not exists audit_time on audit_request(ended,request_id);
+create table if not exists audit_segment (
+ site varchar(48), filename varchar(128), imported bigint, invalid int, recovered int, primary key(site,filename)
+);
 create index if not exists op_date on admin_operation_log(created_at);

@@ -59,9 +59,12 @@ const messages: Record<string, string> = {
   INCOMPLETE: "识别未完成",
   INVALID_INPUT: "输入无效或超过 2048 字节",
   TOO_LARGE: "请求过大",
-  TIMEOUT: "实验超时，未返回预览",
+  TIMEOUT: "推理处理超过实验时限",
+  ADMIN_TIMEOUT: "管理端等待超时，代理结果未确认",
+  PROXY_TIMEOUT: "代理实验执行超时，未确认具体子阶段",
+  CONNECT_TIMEOUT: "内部连接超时",
+  INFERENCE_FAILED: "代理识别失败，未返回预览",
   LAB_OFFLINE: "实验通道不可用，请检查 StartLab",
-  INFERENCE_FAILED: "推理失败，未返回预览",
   PROXY_OFFLINE: "代理离线",
   AI_OFF: "站点未开启 AI",
 };
@@ -95,6 +98,13 @@ type Answer = {
   site: string;
   model: string | null;
   elapsedMs: number;
+  experimentId: string;
+  adminMs: number;
+  waitMs: number;
+  queueMs: number;
+  proxyMs: number;
+  modelMs: number;
+  overheadMs: number;
   mode: string;
   status: string;
   rules: Entity[];
@@ -217,7 +227,9 @@ async function analyze() {
   } catch (e) {
     if (!ctl.signal.aborted) {
       const msg = (e as Error).message;
-      error.value = messages[msg.split(" · ").at(-1)!] || msg;
+      error.value =
+        (messages[msg.split(" · ").at(-1)!] || msg) +
+        (e instanceof Error && "diagnosis" in e ? String(e.diagnosis) : "");
     }
   } finally {
     if (!ctl.signal.aborted) busy.value = false;
@@ -343,6 +355,12 @@ function choose(e: Event) {
         <small>Unicode 码点 [start,end)</small>
       </div>
       <template v-if="answer">
+        <p class="notice wrap">
+          实验 {{ answer.experimentId }}<br />管理端 {{ answer.adminMs }} ms ·
+          内部往返 {{ answer.waitMs }} ms（调度 {{ answer.queueMs }} / 代理执行
+          {{ answer.proxyMs }} / 通信等余量 {{ answer.overheadMs }} ms） ·
+          其中模型 {{ answer.modelMs < 0 ? "未执行" : answer.modelMs + " ms" }}
+        </p>
         <div class="highlight wrap">
           <template v-for="(part, i) in pieces" :key="i"
             ><button

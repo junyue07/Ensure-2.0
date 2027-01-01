@@ -61,7 +61,17 @@ public final class RemoteAuthorizationClient implements AutoCloseable {
     }
 
     public Mono<AuthorizationContextProvider> authorize(ProxyExchange exchange, String route, JsonNode root, String binding) {
-        return authorize(exchange.requestId,route,root,binding,exchange.requestHeaders.get("Cookie"));
+        long started=System.nanoTime();
+        exchange.trail.stage="AUTHORIZATION";
+        return authorize(exchange.requestId,route,root,binding,exchange.requestHeaders.get("Cookie"))
+                .doOnSuccess(provider->{
+                    exchange.trail.authMs=(System.nanoTime()-started)/1_000_000;
+                    exchange.trail.auth="ALLOWED";
+                    exchange.trail.stage="PROCESSING";
+                }).doOnError(error->{
+                    exchange.trail.authMs=(System.nanoTime()-started)/1_000_000;
+                    exchange.trail.auth=error instanceof ProxyFailure ? error.getMessage() : "GRANT_SERVICE";
+                });
     }
 
     Mono<AuthorizationContextProvider> authorize(String id,String route,JsonNode root,String binding,String cookie) {

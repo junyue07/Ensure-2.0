@@ -18,6 +18,9 @@ import static com.ensure.admin.Api.*;
 
 @Configuration
 class Security {
+    static final org.springframework.security.authorization.AuthorityAuthorizationManager<
+            org.springframework.security.web.access.intercept.RequestAuthorizationContext> AUDIT =
+            org.springframework.security.authorization.AuthorityAuthorizationManager.hasAuthority("AUDIT_READ");
     private final ObjectMapper json;
     private final JdbcTemplate db;
     private final Accounts accounts;
@@ -43,6 +46,7 @@ class Security {
                 .authorizeHttpRequests(r->r
                         .requestMatchers(HttpMethod.GET,"/api/admin/auth/csrf").permitAll()
                         .requestMatchers(HttpMethod.POST,"/api/admin/auth/login").permitAll()
+                        .requestMatchers("/api/admin/audit","/api/admin/audit/**").access(AUDIT)
                         .requestMatchers("/api/admin/lab/**").hasAuthority("LAB_ANALYZE")
                         .requestMatchers("/api/admin/users","/api/admin/users/**").hasAuthority("ADMIN_MANAGE")
                         .requestMatchers("/api/admin/auth/**").authenticated()
@@ -100,7 +104,7 @@ class Security {
                 String operation="OTHER";
                 for (String part:path.split("/")) {
                     if (java.util.Set.of("login","logout","password","users","import","drafts","publish","rollback",
-                            "analyze","validate","sites","overview","operations","publications","revisions","configs","status","me","diff","csrf")
+                            "audit","analyze","validate","sites","overview","operations","publications","revisions","configs","status","me","diff","csrf")
                             .contains(part)) operation=part;
                 }
                 try {

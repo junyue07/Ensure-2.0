@@ -384,7 +384,123 @@ def verify_lab():
     print("PASS 实验与两站业务流量隔离")
 
 
+def verify_audit():
+    """独占演示窗口，按客户响应 ID 串联分段、管理查询和分钟增量。"""
+    c = Console()
+    reader = Console("audit")
+    user = ms.login(A)
+    other = ms.login(B)
+    teacher = ms.login(A, "teacher01")
+    operator = ms.login(A, "admin01", direct=True)
+    operator["X-Upstream-Key"] = load(LOCAL/A/"local/service.key").strip()
+    marker = "audit-" + secrets.token_hex(12)
+    observed = {}
+    ids = {}
+
+    def snapshot():
+        start = int(time.time()*1000)
+        wait_for(lambda:all(r["last"] >= start for r in c.call("/dashboard?range=1h")["sites"]), "分钟采集",25)
+        return {r["id"]:r["counts"] for r in c.call("/dashboard?range=1h")["sites"]}
+
+    def send(key, site, path, headers, status=200, body=None, blocked=False):
+        visits = ms.visits(site)
+        _, response, reply = ms.request(site,path,{**headers,"X-Request-Id":marker},body=body,expected=status)
+        rid = reply["X-Request-Id"]
+        check(ms.visits(site)-visits == int(not blocked), "客户计数 "+key)
+        check(rid not in observed and rid!=marker, "请求标识冲突")
+        observed[rid]=(site,status,blocked)
+        ids[key]=rid
+        return response.get("data")
+
+    def membership(action):
+        ms.request(A,"/internal/demo/"+action,operator,{},direct=True)
+
+    check("云帆工程" in ms.projects(A,user)[1]["description"],"需要初始合成成员关系")
+    head = c.head(RULES)
+    stable = c.head(RULES,B)["version"]
+    before = snapshot()
+    send("ordinary", A, "/api/notices?keyword="+marker, user)
+    send("alert", A, MARKER, user)
+    send("research", B, MARKER, other)
+    send("multiple", B, MARKER, other,403,{"sample":"ENSURE_DEMO_BLOCK"},True)
+    send("valid", A, "/api/catalog/students?size=1", teacher)
+    send("format", A, "/api/catalog/students?size=2", teacher)
+    try:
+        for i,change in enumerate(("leave","join","leave")):
+            membership(change)
+            rows = send("record"+str(i), A, ms.PROJECTS+"?size=4",user)
+            check(rows[1]["projectId"]=="P002" and
+                  ("云帆工程" if i==1 else "[科研项目]") in rows[1]["description"], "授权响应")
+    finally:
+        membership("join")
+    # 客户端跨来源登录由客户业务自身拒绝，使用空表单，不涉及账号口令。
+    send("business", A, "/api/auth/login", {"Origin":"https://example.invalid"},403,{})
+    change = c.submit(c.edit(RULES,block))
+    c.await_result(change)
+    try:
+        send("blocked", A, MARKER,user,403,blocked=True)
+        send("unaffected", B, MARKER,other)
+    finally:
+        restore=c.rollback(head)
+        c.await_result(restore)
+    send("rollback", A, MARKER,user)
+    after = snapshot()
+    wait_for(lambda:reader.call("/audit?id="+ids["rollback"])["total"]==1,"审计补采",25)
+    records={}
+    for site in (A,B):
+        for path in (LOCAL/"status"/site/"audit").glob("*.jsonl"):
+            raw=load(path)
+            check(marker not in raw and "示例生2" not in raw,"分段含原文")
+            for line in raw.splitlines():
+                row=json.loads(line)
+                if row["id"] in observed:
+                    records[row["id"]]=row
+        rows=[r for r in records.values() if r["site"]==site]
+        delta={k:after[site][k]-v for k,v in before[site].items()}
+        for k,v in dict(requests=len(rows),blocked=sum(r["waf"]=="BLOCK" for r in rows),
+                        masked=sum(r["partial"]+r["replaced"]+r["hidden"]>0 for r in rows),
+                        fallback=sum(r["fallback"] for r in rows),
+                        **{k:sum(r[k] for r in rows) for k in ("partial","replaced","hidden")}).items():
+            check(delta[k]==v,"独立增量不一致 "+site+" "+k)
+        print(site,delta)
+    for key,rid in ids.items():
+        site,status,blocked=observed[rid]
+        r=records[rid]
+        detail=reader.call("/audit/"+site+"/"+rid)
+        # 集合跨 JVM 无顺序约定，字段列表和命中顺序仍需逐项相同。
+        for summary in (detail["trace"],r):
+            for tag in ("actions","causes","types"):
+                summary[tag]=sorted(summary[tag])
+        check(detail["trace"]==r and r["status"]==status and r["delivered"] and
+              (r["forwarding"]=="NOT_ATTEMPTED" if blocked else r["upstream"]==status),"追踪 "+key)
+        check(reader.call("/audit?id="+rid)["total"]==1,"重复请求")
+        print(key,rid,r["waf"],r["rules"],r["status"],r["failure"],flush=True)
+    def trace(key):
+        return records[ids[key]]
+    check(len(trace("multiple")["hits"])>=2,"多规则")
+    check(trace("business")["waf"]=="PASS","业务拒绝")
+    check(not trace("valid")["fallback"] and trace("format")["failure"]=="INVALID_FORMAT","格式保护")
+    for key,version in (("alert",head["version"]),("blocked",change["target_version"]),
+                        ("rollback",restore["target_version"]),("unaffected",stable)):
+        check(trace(key)["rules"]==version,"请求版本")
+    for i in range(3):
+        field=next(f for f in trace("record"+str(i))["details"] if f["ordinal"]==2 and f["path"].endswith("/description"))
+        check(field["member"]==(i==1) and field["action"]==("KEEP" if i==1 else "REPLACE"),"逐记录授权")
+    reader.call("/audit/"+B+"/"+ids["format"],status=404)
+    reader.call("/audit?pageSize=999",status=400)
+    with ms.closing(http.client.HTTPConnection(HOST,18090,timeout=5)) as conn:
+        conn.request("GET","/api/admin/audit")
+        check(conn.getresponse().status==401,"未登录查询")
+    for service in (ADMIN,"proxy"):
+        log=load(LOCAL/(state(service)["run"]+".log"))
+        check(marker not in log and "示例生2" not in log,"日志含原文")
+    print("审计验收通过")
+
+
 def main(action):
+    if action=="VerifyAudit":
+        verify_audit()
+        return
     if action == "VerifyLab":
         verify_lab()
         return

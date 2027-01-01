@@ -1,6 +1,11 @@
 package com.ensure.proxy.audit;
 
 import com.ensure.contracts.*;
+import com.ensure.proxy.config.AuditRow;
+import java.nio.file.*;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -13,6 +18,33 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(8)
 class AsyncAuditPublisherTest {
+    @Test void terminalPressureAndDiskFailuresAreObservable(@TempDir Path dir) throws Exception {
+        UUID instance=UUID.randomUUID();
+        var row=new AuditRow(UUID.randomUUID(),"demo",instance,1,2,1,"GET",null,403,true,
+                "BLOCK","BLOCK",3,List.of(),0,"NOT_ATTEMPTED",0,"REMOTE",null,-1,null,0,
+                0,0,0,false,null,Set.of(),Set.of(),Set.of(),0,List.of());
+        var segment=new TraceSegments(dir,instance);
+        var entered=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        try(var audit=new AsyncAuditPublisher(1,event->{
+            entered.countDown();
+            try { release.await(3,TimeUnit.SECONDS); }
+            catch(InterruptedException e){Thread.currentThread().interrupt();}
+        },segment)){
+            audit.publish(sample());
+            assertTrue(entered.await(2,TimeUnit.SECONDS));
+            audit.terminal(row);
+            audit.terminal(row);
+            release.countDown();
+        }
+        assertEquals(1,segment.health().dropped());
+        assertEquals(1,segment.health().seq());
+        var broken=new TraceSegments(Files.createFile(dir.resolve("unwritable")),instance);
+        broken.append(row);
+        broken.flush(true);
+        assertEquals(1,broken.health().failed());
+    }
+
     private SecurityEvent sample() {
         return new SecurityEvent(UUID.randomUUID(), "sample", "demo", RuleType.URL,
                 RiskLevel.LOW, SecurityAction.ALERT, Instant.now(), 2, SecurityEvent.Type.RULE_ALERT,

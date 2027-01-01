@@ -10,12 +10,21 @@ import {
   FlaskConical,
   GitPullRequest,
   ScrollText,
+  ListChecks,
   PanelLeft,
   ChevronRight,
   LogOut,
   KeyRound,
 } from "@lucide/vue";
-import Brand from "./Brand.vue";
+import EnsureBrand from "./EnsureBrand.vue";
+import { onUnmounted } from "vue";
+const mq = window.matchMedia("(max-width:900px)");
+const compact = ref(mq.matches);
+function updateWidth() {
+  compact.value = mq.matches;
+}
+mq.addEventListener("change", updateWidth);
+onUnmounted(() => mq.removeEventListener("change", updateWidth));
 import { useSession } from "./api";
 const session = useSession(),
   router = useRouter(),
@@ -26,6 +35,7 @@ const nav = [
   ["/rules", "防护规则", ShieldCheck],
   ["/masking", "脱敏策略", ScanEye],
   ["/lab", "AI 识别实验", FlaskConical],
+  ["/audit", "安全审计", ListChecks],
   ["/publications", "配置发布", GitPullRequest],
   ["/operations", "操作审计", ScrollText],
 ] as const;
@@ -91,7 +101,7 @@ async function submit(action: string) {
 <template>
   <main v-if="ready && !session.identity" class="login">
     <form class="card" @submit.prevent="submit('login')">
-      <Brand />
+      <EnsureBrand variant="login" />
       <h1>登录管理平台</h1>
       <label
         >管理员账号<ElInput
@@ -120,10 +130,14 @@ async function submit(action: string) {
   <div v-if="session.identity" class="app" :class="{ collapsed, menu }">
     <div class="shade" @click="menu = false"></div>
     <aside>
-      <Brand />
+      <div class="brand-slot">
+        <EnsureBrand :collapsed="collapsed && !compact" />
+      </div>
       <p>工作空间</p>
       <RouterLink
-        v-for="[url, label, icon] in nav"
+        v-for="[url, label, icon] in nav.filter(
+          (x) => x[0] !== '/audit' || session.can('AUDIT_READ'),
+        )"
         :key="url"
         :to="url"
         :title="label"

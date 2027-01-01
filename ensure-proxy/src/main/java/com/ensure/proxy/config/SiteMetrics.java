@@ -12,6 +12,10 @@ public final class SiteMetrics {
     private final UUID instance;
     private final ObjectMapper json = new ObjectMapper();
     private final TreeMap<Long,Bucket> buckets=new TreeMap<>();
+    public com.ensure.proxy.audit.TraceSegments segments() {
+        return dir==null?null:new com.ensure.proxy.audit.TraceSegments(dir.resolveSibling("audit"),instance);
+    }
+    public com.ensure.proxy.audit.AsyncAuditPublisher publisher;
     private long cleanup;
     private long seq;
 
@@ -46,6 +50,10 @@ public final class SiteMetrics {
         if (dir==null) return;
         var b=touch();
         b.requests++;
+        if(publisher!=null) {
+            try { publisher.terminal(x.trail.finish(x,instance,b.last,delivered)); }
+            catch(RuntimeException ignored) { publisher.missingTerminal(); }
+        }
         switch (x.outcome) {
             case BLOCK -> b.blocked++;
             case ALERT -> b.alerts++;

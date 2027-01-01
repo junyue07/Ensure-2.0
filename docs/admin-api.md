@@ -1,6 +1,6 @@
-# Ensure Console REST 契约（13C）
+# Ensure Console REST 契约（13D）
 
-前缀 `/api/admin`，32 个 HTTP 方法与路径组合（含两组同义查询）。UTF-8 JSON。客户端使用同源请求、携带会话 Cookie，禁用缓存。不将凭据、令牌、配置详情或原始错误写入日志或本地持久化。服务器生成 `X-Request-Id`，与响应体对应。
+前缀 `/api/admin`，35 个 HTTP 方法与路径组合（含两组同义查询）。UTF-8 JSON。客户端使用同源请求、携带会话 Cookie，禁用缓存。不将凭据、令牌、配置详情或原始错误写入日志或本地持久化。服务器生成 `X-Request-Id`，与响应体对应。
 
 ```json
 {"code":0,"message":"success","data":{"items":[],"total":0,"page":1,"pageSize":20},"requestId":"…"}
@@ -187,3 +187,13 @@ $headers=@{$csrf.header=$csrf.token}
 Invoke-RestMethod "$api/auth/logout" -Method Post -WebSession $web -Headers $headers
 Remove-Variable headers,csrf,web
 ```
+
+## 安全审计
+
+下列三个 GET 均要求 AUDIT_READ。现有三个角色均有全站审计读权，无站点子集角色。列表与状态仅在 managed_site 内查询，详情同时匹配站点与请求 UUID。登录失效 401，缺少权限 403，不存在或站点错配 404，非法范围和参数 400。接口外层 requestId 是管理请求标识，业务追踪使用 items[].request_id 或 trace.id。
+
+- /audit 支持可选 siteId、from、to（结束时间的 Unix 毫秒闭区间，默认一小时，最多 24 小时）、page（1–100000）、pageSize（1–100，默认 20）、id（完整 UUID）。view 选 all、protection（非 PASS）、blocked（规则阻断）、masked（实际交付并改变字段）、fallback。可叠加 waf=PASS/ALERT/BLOCK/LIMITED/BANNED、action、entity、cause。后三者是请求内分类集合独立匹配，不保证来自同一字段。按结束时间和 UUID 降序，返回 items、total、page、pageSize、from、to、fields、blocked、masked、fallbacks。列表不带字段事件。
+- /audit/{site}/{id} 返回 trace 与 publications，按实际规则和脱敏版本关联本站 APPLIED 发布。初始配置可能没有发布记录。上下文和字段定义见[审计说明](audit.md)。
+- /audit/status 可指定 siteId。按站点返回 last（最近采集轮次成功时间）、heartbeat（分段状态更新时间）、pending（待导入段）、recovered（迟到补采请求）、dropped、failures、expired、gaps、invalid、truncated 和 error。未完成首次采集时可能为空。
+
+实验 analyze 成功时增加 experimentId、adminMs、waitMs、queueMs、proxyMs、overheadMs、modelMs（仅规则为 -1）。受控失败仍用统一错误封装，已观测时间可能在 data 中，observedMs 不代表模型完成。PROXY_TIMEOUT 指代理执行截止，TIMEOUT 指推理路径返回超时，CONNECT_TIMEOUT 指内网连接超时，ADMIN_TIMEOUT 指管理端等待超时、代理结果未确认。均不自动重试。

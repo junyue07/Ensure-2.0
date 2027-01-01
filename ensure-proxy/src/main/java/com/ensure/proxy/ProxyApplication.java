@@ -78,7 +78,8 @@ public final class ProxyApplication implements AutoCloseable {
             rules.close();
             throw failure;
         }
-        audit = new AsyncAuditPublisher(config.auditQueueCapacity(), event -> LOG.info("siteId={} securityEvent={}", config.siteId(),event));
+        audit = new AsyncAuditPublisher(config.auditQueueCapacity(), event -> LOG.info("siteId={} securityEvent={}", config.siteId(),event),rules.metrics.segments());
+        rules.metrics.publisher=audit;
         workers = Schedulers.newBoundedElastic(4, 32, "waf");
         try {
             adapter = new WafRequestFilterAdapter(rules.chain(), audit, workers);

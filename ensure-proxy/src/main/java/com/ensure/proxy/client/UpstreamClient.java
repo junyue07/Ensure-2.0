@@ -50,6 +50,7 @@ public final class UpstreamClient {
                 .uri(config.origin() + exchange.rawUri)
                 .send((request, out) -> out.sendByteArray(Mono.just(body)))
                 .response((response, inbound) -> {
+                    exchange.trail.upstream=response.status().code();
                     if (response.status().code() == 101) return Mono.error(new ProxyFailure(UPSTREAM));
                     // HEAD、304 等响应的编码描述对应资源，本次没有需要解码的正文。
                     if (!HttpMessage.bodyless(exchange.method, response.status().code())

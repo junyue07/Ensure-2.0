@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /** 一个请求独占一个上下文，过滤器切换线程后仍显式传递同一对象。 */
 public final class ProxyExchange {
     public final String requestId = UUID.randomUUID().toString();
+    public final com.ensure.proxy.audit.RequestTrail trail=new com.ensure.proxy.audit.RequestTrail();
     public final long startNanos = System.nanoTime();
     public final String siteId;
     public final com.ensure.proxy.config.RuleReloadService.Snapshot snapshot;

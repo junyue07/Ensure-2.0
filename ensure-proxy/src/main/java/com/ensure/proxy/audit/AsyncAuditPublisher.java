@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.LongAdder;
 public final class AsyncAuditPublisher implements SecurityEventPublisher, AutoCloseable {
     public record Stats(int queued, long succeeded, long failed, long dropped) {}
 
-    private final ArrayBlockingQueue<SecurityEvent> queue;
+    private final ArrayBlockingQueue<Object> queue;
+    private final TraceSegments segments;
     private final SecurityEventPublisher sink;
     private final Thread consumer;
     private final LongAdder succeeded = new LongAdder();
@@ -21,6 +22,11 @@ public final class AsyncAuditPublisher implements SecurityEventPublisher, AutoCl
     private volatile boolean closed;
 
     public AsyncAuditPublisher(int capacity, SecurityEventPublisher sink) {
+        this(capacity,sink,null);
+    }
+
+    public AsyncAuditPublisher(int capacity,SecurityEventPublisher sink,TraceSegments segments) {
+        this.segments=segments;
         if (capacity < 1 || capacity > 65536) throw new IllegalArgumentException("无效的审计队列容量");
         queue = new ArrayBlockingQueue<>(capacity);
         this.sink = Objects.requireNonNull(sink);
@@ -38,13 +44,27 @@ public final class AsyncAuditPublisher implements SecurityEventPublisher, AutoCl
         }
     }
 
+    public void missingTerminal() {
+        if(segments!=null)segments.dropped.increment();
+    }
+
+    public void terminal(com.ensure.proxy.config.AuditRow row) {
+        if (segments!=null && (closed || !queue.offer(row) || (closed && queue.remove(row))))
+            segments.dropped.increment();
+    }
+
     private void consume() {
         try {
             while (!closed || !queue.isEmpty()) {
-                SecurityEvent event = queue.poll(50, TimeUnit.MILLISECONDS);
+                Object event = queue.poll(50, TimeUnit.MILLISECONDS);
+                if(segments!=null) segments.flush(false);
+                if(event instanceof com.ensure.proxy.config.AuditRow row) {
+                    segments.append(row);
+                    continue;
+                }
                 if (event == null) continue;
                 try {
-                    sink.publish(event);
+                    sink.publish((SecurityEvent)event);
                     succeeded.increment();
                 } catch (RuntimeException failure) {
                     failed.increment();
@@ -52,6 +72,8 @@ public final class AsyncAuditPublisher implements SecurityEventPublisher, AutoCl
             }
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
+        } finally {
+            if(segments!=null) segments.flush(true);
         }
     }
 
@@ -70,7 +92,11 @@ public final class AsyncAuditPublisher implements SecurityEventPublisher, AutoCl
             Thread.currentThread().interrupt();
         }
         if (consumer.isAlive()) {
-            while (queue.poll() != null) dropped.increment();
+            Object left;
+            while ((left=queue.poll()) != null) {
+                if(left instanceof SecurityEvent) dropped.increment();
+                else segments.dropped.increment();
+            }
             consumer.interrupt();
             try {
                 consumer.join(100);

@@ -36,7 +36,7 @@ class Api {
                     || ex instanceof ServletRequestBindingException || ex instanceof org.springframework.beans.TypeMismatchException
                     ? new Problem(400,"INVALID_REQUEST") : new Problem(500,"INTERNAL");
         };
-        return ResponseEntity.status(p.status).body(reply(request,p.status,p.getMessage(),null));
+        return ResponseEntity.status(p.status).body(reply(request,p.status,p.getMessage(),request.getAttribute("labDiagnostic")));
     }
 
     static String id() { return UUID.randomUUID().toString(); }

@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('All','StartLab','VerifyLab','Build','BuildUI','SetupUser','Traffic','StopProxy','Init','Start','Login','Sites','PublishDemo','MaskingDemo','Verify','StopAdmin','Stop')]
+    [ValidateSet('All','StartLab','VerifyLab','VerifyAudit','Build','BuildUI','SetupUser','Traffic','StopProxy','Init','Start','Login','Sites','PublishDemo','MaskingDemo','Verify','StopAdmin','Stop')]
     [string]$Action='All',
     [string]$Jdk=$env:JAVA_HOME,
     [string]$DjlCache=$env:DJL_CACHE_DIR,

@@ -57,6 +57,21 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
     /** 网关可在请求入口固定策略，异步授权完成后不再读取最新版本。 */
     public CompletableFuture<List<FieldProcessingResult>> process(String requestId, String route,
             List<TextCandidate> items, AuthorizationContextProvider provider, MaskingPolicySnapshot pinned) {
+        return process(requestId,route,items,provider,pinned,null);
+    }
+
+    /** 观察者只在当前调用有效，审计失败不得改变字段决定。 */
+    public interface Observer {
+        void field(TextCandidate item, AccessContext access, MaskAction action, String reason, List<Trace> traces);
+    }
+    private static void report(Observer observer,TextCandidate item,AccessContext access,MaskAction action,
+                               String reason,List<Trace> traces) {
+        if (observer != null) try { observer.field(item,access,action,reason,traces); }
+        catch (RuntimeException ignored) { /* 审计隔离 */ }
+    }
+
+    public CompletableFuture<List<FieldProcessingResult>> process(String requestId, String route,
+            List<TextCandidate> items, AuthorizationContextProvider provider, MaskingPolicySnapshot pinned, Observer observer) {
         var snapshot = pinned==null ? snapshots.get() : pinned;
         if (provider==null) provider=authorization;
         var batch = new MaskingAudit.Batch(requestId, snapshot.version(), System.nanoTime());
@@ -72,11 +87,13 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
         for (var item : items) {
             var context = access(provider, requestId, route, item.fieldPath());
             if (!context.canReadRecord()) {
+                report(observer,item,context,MaskAction.HIDE,"RECORD_DENIED",List.of());
                 audit.emit(batch, DATA_ACCESS_DENIED, null, null, null);
                 return CompletableFuture.failedFuture(new RecordDenied());
             }
             if (!context.fieldAllowed() || !snapshot.enabled()) {
                 audit.emit(batch, DATA_ACCESS_DENIED, null, null, null);
+                report(observer,item,context,MaskAction.HIDE,"DENIED",List.of());
                 results.add(hidden(item));
                 continue;
             }
@@ -84,6 +101,7 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
             if ((declared == null && !freeText.contains(item.configuredPath()))
                     || item.originalText().length() > RuleSensitiveDetector.MAX_CHARS) {
                 audit.emit(batch, MASKING_FAILED, null, null, null);
+                report(observer,item,context,MaskAction.HIDE,"INVALID_INPUT",List.of());
                 results.add(fallback(item));
                 continue;
             }
@@ -109,10 +127,12 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
             }
         } catch (RuntimeException failed) {
             audit.emit(batch, MASKING_FAILED, null, null, null);
+            for (var input : inputs) report(observer,input.item(),contexts.get(input.item().itemId()),
+                    MaskAction.HIDE,"RULE_FAILURE",List.of());
             return CompletableFuture.completedFuture(items.stream().map(PolicyBasedFieldProcessor::fallback).toList());
         }
         if (targets.isEmpty()) {
-            return CompletableFuture.completedFuture(finish(batch, snapshot, contexts, inputs, detections, results, Set.of()));
+            return CompletableFuture.completedFuture(finish(batch, snapshot, contexts, inputs, detections, results, Set.of(),observer));
         }
         // thenApply 不会向上游传播取消。显式转发客户端断连和外层响应超时。
         var output = new CompletableFuture<List<FieldProcessingResult>>();
@@ -131,7 +151,7 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
                         String id = item.itemId();
                         detections.merge(id, predictions.get(id), PolicyBasedFieldProcessor::combine);
                     }
-                    output.complete(finish(batch, snapshot, contexts, inputs, detections, results, predictions.keySet()));
+                    output.complete(finish(batch, snapshot, contexts, inputs, detections, results, predictions.keySet(),observer));
                 } catch (RuntimeException invalid) {
                     output.completeExceptionally(new IllegalStateException("模型批次处理失败"));
                 }
@@ -153,13 +173,20 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
 
     private List<FieldProcessingResult> finish(MaskingAudit.Batch batch, MaskingPolicySnapshot snapshot,
             Map<String, AccessContext> contexts, List<SensitiveDetector.Input> inputs,
-            Map<String, SensitiveDetector.Result> detections, List<FieldProcessingResult> results, Set<String> modelIds) {
+            Map<String, SensitiveDetector.Result> detections, List<FieldProcessingResult> results, Set<String> modelIds, Observer observer) {
         for (var input : inputs) {
             var item = input.item();
             var detection = detections.get(item.itemId());
             try {
-                results.add(processField(batch, snapshot, input, contexts.get(item.itemId()), detection, null));
+                var traces = observer == null ? null : new ArrayList<Trace>();
+                var access = contexts.get(item.itemId());
+                var result = processField(batch,snapshot,input,access,detection,traces);
+                results.add(result);
+                if (traces!=null) report(observer,item,access,result.action(),reason(snapshot,result,traces),traces);
             } catch (RuntimeException invalid) {
+                report(observer,item,contexts.get(item.itemId()),MaskAction.HIDE,
+                        detection.complete()?"INVALID_ENTITY":modelIds.contains(item.itemId())
+                                && detection.status()==SensitiveDetector.Status.TIMEOUT?"MODEL_TIMEOUT":detection.status().name(),List.of());
                 if (modelIds.contains(item.itemId()) && detection.complete()) model.conflict();
                 audit.emit(batch, MASKING_FAILED, null, null, null, detection.complete()
                         ? SensitiveDetector.Status.INVALID_ENTITY : detection.status());
@@ -191,13 +218,19 @@ public final class PolicyBasedFieldProcessor implements FieldProcessor {
         try {
             var field = processField(new MaskingAudit.Batch("lab", snapshot.version(), System.nanoTime()), snapshot,
                     new SensitiveDetector.Input(item, null), access, detection, traces);
-            String reason = field.fallback() ? "INVALID_FORMAT" : traces.isEmpty() ? "EMPTY"
-                    : snapshot.freeTextMode() == MaskingPolicySnapshot.FreeTextMode.STRICT ? "STRICT"
-                    : field.action() == MaskAction.HIDE ? "FIELD_HIDDEN" : "POLICY";
+            String reason = reason(snapshot,field,traces);
             return new Preview(field, List.copyOf(traces), reason);
         } catch (RuntimeException invalid) {
             return new Preview(fallback(item), List.of(), detection.complete() ? "INVALID_ENTITY" : detection.status().name());
         }
+    }
+
+    private String reason(MaskingPolicySnapshot snapshot,FieldProcessingResult field,List<Trace> traces) {
+        if (field.fallback()) return "INVALID_FORMAT";
+        if (traces.isEmpty()) return "EMPTY";
+        if (snapshot.freeTextMode()==MaskingPolicySnapshot.FreeTextMode.STRICT && traces.getFirst().basis().equals("STRICT"))
+            return "STRICT";
+        return field.action()==MaskAction.HIDE ? "FIELD_HIDDEN" : "POLICY";
     }
 
     private FieldProcessingResult processField(MaskingAudit.Batch batch, MaskingPolicySnapshot snapshot,

@@ -12,7 +12,7 @@ import {
   type Revision,
   type Publication,
 } from "./types";
-const props = defineProps<{ record: Publication }>();
+const props = defineProps<{ record: Publication; linked?: boolean }>();
 defineEmits(["close"]);
 const s = useSession(),
   type = ref(props.record.config_type),
@@ -124,7 +124,11 @@ watch(
         </button>
       </div>
     </div>
-    <p>策略变更 · 依据版本历史与回执，未关联业务响应</p>
+    <p>
+      策略变更 · 依据版本历史与回执，{{
+        linked ? "关联请求所用配置版本" : "未关联业务响应"
+      }}
+    </p>
     <p>{{ msg }}</p>
     <div class="steps">
       <div v-for="x in steps" :key="x.v" class="card">

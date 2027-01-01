@@ -33,6 +33,7 @@ export const useSession = defineStore("console", () => {
       headers[token!.header] = token!.token;
       if (body) headers["Content-Type"] = "application/json";
     }
+    const started = performance.now();
     const res = await fetch("/api/admin" + path, {
       method,
       headers,
@@ -52,7 +53,33 @@ export const useSession = defineStore("console", () => {
         422: "配置校验未通过",
         429: "操作频繁，请稍后重试",
       };
-      throw new Error((msg[res.status] || "请求失败") + " · " + env.message);
+      const failure = new Error(
+        (msg[res.status] || "请求失败") + " · " + env.message,
+      );
+      if (path === "/lab/analyze")
+        Object.assign(failure, {
+          diagnosis:
+            " · 实验 " +
+            env.requestId +
+            " · 浏览器等待 " +
+            Math.round(performance.now() - started) +
+            " ms" +
+            (env.data?.waitMs != null
+              ? " · 管理端 " +
+                env.data.adminMs +
+                " ms · 内部往返 " +
+                env.data.waitMs +
+                " ms"
+              : "") +
+            (env.data?.queueMs != null
+              ? " · 代理调度 " +
+                env.data.queueMs +
+                " ms · 已观察执行 " +
+                env.data.observedMs +
+                " ms"
+              : ""),
+        });
+      throw failure;
     }
     return env.data;
   }

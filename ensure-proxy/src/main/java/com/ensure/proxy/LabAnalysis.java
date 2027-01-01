@@ -15,7 +15,7 @@ final class LabAnalysis {
         @Override public String toString() { return "LabBranch"; }
     }
     record Result(String site, long version, String model, Mode mode, String status, String offsets,
-                  List<SensitiveEntity> rules, List<SensitiveEntity> predictions, List<Branch> branches, long elapsedMs) {}
+                  List<SensitiveEntity> rules, List<SensitiveEntity> predictions, List<Branch> branches, long elapsedMs,long modelMs) {}
 
     private static AccessContext fixture(Scenario scenario) {
         boolean member = scenario == Scenario.MEMBER;
@@ -36,7 +36,9 @@ final class LabAnalysis {
         var item = new TextCandidate("input",in.path(),name,in.text());
         var detector = new RuleSensitiveDetector();
         var rules = mode == Mode.MODEL_ONLY ? null : detector.detect(item,null);
+        long before = System.nanoTime();
         var prediction = mode == Mode.RULE_ONLY ? null : backend.infer(List.of(item),expired).getFirst();
+        long modelMs = prediction==null ? -1 : (System.nanoTime()-before)/1_000_000;
         if (expired.getAsBoolean()) throw new IllegalArgumentException("TIMEOUT");
         if (prediction != null && !prediction.complete()) throw new IllegalArgumentException(prediction.status().name());
         if (rules != null && !rules.complete()) throw new IllegalArgumentException(rules.status().name());
@@ -60,6 +62,6 @@ final class LabAnalysis {
                     access.scene(),field.action(),preview.reason(),output,preview.traces()));
         }
         return new Result(in.site(),snapshot.version(),prediction == null ? null : model,mode,status,
-                "Unicode code points [start,end)",patterns,entities,branches,(System.nanoTime()-start)/1_000_000);
+                "Unicode code points [start,end)",patterns,entities,branches,(System.nanoTime()-start)/1_000_000,modelMs);
     }
 }
