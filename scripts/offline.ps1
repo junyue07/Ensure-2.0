@@ -1,8 +1,9 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('Prepare','Check','Start','Status','Verify','Compare','Stop','SetupUser','Measure')]
+    [ValidateSet('Prepare','Check','Start','Status','Verify','Compare','Stop','SetupUser','Measure','Quick','Full')]
     [string]$Action='Check',
+    [switch]$Auto,
     [string]$Destination,
     [string]$BuildRoot,
     [string]$Jdk=$env:JAVA_HOME
@@ -36,7 +37,7 @@ try {
     if (!(Test-Path "$state/restricted")) {throw '运行目录权限初始化不完整'}
     $plain=@{}
     if ($Action -notin 'Check','Stop') {
-        if (!(Test-Path $vault) -and $Action -in 'Start','Compare') {
+        if (!(Test-Path $vault) -and $Action -in 'Start','Compare','Quick','Full') {
             if (Test-Path "$state/strict") {throw '原凭据丢失，保留原目录，请准备新副本'}
             $names=@('console')
             foreach ($s in 'education','research') {
@@ -60,7 +61,12 @@ try {
             $plain['_newSecret']=[Net.NetworkCredential]::new('', $secret).Password
         }
     }
-    ($plain | ConvertTo-Json -Compress) | & $python -B -X utf8 $entry $Action
+    $opts=@()
+    if ($Auto) {
+        if ($Action -notin 'Quick','Full') {throw '-Auto 只适用于 Quick 或 Full'}
+        $opts+='--auto'
+    }
+    ($plain | ConvertTo-Json -Compress) | & $python -B -u -X utf8 $entry $Action @opts
     if ($LASTEXITCODE) {throw "$Action 未完成，请核对上方提示与私有日志"}
 } finally {
     $env:JAVA_HOME=$oldJava

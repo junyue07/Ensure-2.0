@@ -147,7 +147,7 @@ def status(mode, console=None):
             print(site, "审计健康告警", {k:health[k] for k in ("failures", "dropped", "gaps", "invalid", "error")})
 
 
-def start(mode):
+def start(mode, lab=None):
     begin = time.monotonic()
     running = live()
     ports(running)
@@ -164,6 +164,8 @@ def start(mode):
             if service == "admin":
                 admin.launch_admin()
             else:
+                if service == "proxy" and lab:
+                    os.environ["ENSURE_LAB_KEY_FILE"] = str(lab)
                 ms.launch(service, managed=True)
             print(service, "应用就绪秒", round(time.monotonic() - before, 2), flush=True)
         c = admin.Console()
@@ -180,6 +182,7 @@ def start(mode):
         raise
     finally:
         base.START_DEADLINE = None
+        os.environ.pop("ENSURE_LAB_KEY_FILE", None)
 
 
 def main(action):
@@ -197,7 +200,10 @@ def main(action):
     if action == "Status":
         return status("STRICT")
     requirements()
-    if action == "Check":
+    if action in ("Quick", "Full"):
+        from stage import perform
+        perform(sys.modules[__name__], action, "--auto" in sys.argv[2:])
+    elif action == "Check":
         ports(live())
         if STRICT.exists():
             validate("STRICT")

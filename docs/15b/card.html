@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
+<title>羽戍 Ensure · 现场操作卡</title>
+<style>
+@page{size:A4;margin:12mm}*{box-sizing:border-box}body{font:15px/1.5 "Microsoft YaHei",sans-serif;color:#163839;background:#edf5f2;margin:0}main{width:min(980px,100%);margin:auto;background:white;padding:26px 34px}h1,h2,p{margin:5px 0}header{display:flex;align-items:center;justify-content:space-between;border-bottom:3px solid #009278}h1{font-size:23px}h2{font-size:18px;color:#00745e;margin-top:16px}header b,a,strong{color:#006858}table{border-collapse:collapse;width:100%;table-layout:fixed}td{padding:7px 5px;border-bottom:1px solid #dde6e3;vertical-align:top}td:first-child{width:24%;font-weight:bold}td:nth-child(2){width:31%;color:#236659}code{font:14px Consolas,monospace;background:#edf6f3;padding:2px 4px}aside{border-left:4px solid #c47b21;padding:7px 12px;background:#fff8ed;margin-top:13px}footer{font-size:13px;color:#546666;padding-top:9px}
+@media screen and (min-width:1150px){main{width:min(1290px,98%);padding:12px 26px}h2{margin:10px 0 3px}td{padding:5px}td:first-child{width:19%}td:nth-child(2){width:33%}aside{margin-top:8px}}
+@media print{body{font-size:10pt;background:white}main{padding:0}h2{font-size:12pt}code,footer{font-size:9pt}td{padding:5px 4px}}
+@media(max-width:640px){main{padding:14px}td{overflow-wrap:anywhere}header{display:block}}
+</style><main>
+<header><h1>羽戍 Ensure　现场操作卡</h1><b>15B.1　/　P002 成员资格</b></header>
+<h2>上场前　｜　两套流程任选一套，不并行</h2>
+<p>PowerShell 7　<code>Set-Location 'E:\Ensure\羽戍 Ensure 现场版'</code>　<code>.\ensure.ps1 Check</code></p>
+<p>首次完整演示先依次执行 <code>.\ensure.ps1 Start</code>、<code>.\ensure.ps1 SetupUser</code>、<code>.\ensure.ps1 Stop</code>。交互设置演示管理员，已有账号跳过。关闭其他演示，预留 90 秒，打开 <a href="evidence.html">备用证据</a>。</p>
+<p>短版提前运行 <code>.\ensure.ps1 Quick</code>。完整版提前运行 <code>.\ensure.ps1 Full</code>，在 Edge 以演示账号登录 <code>http://127.0.0.1:18090/</code>。等到提示再上场。每步回车，Q 退出，单步等候上限 10 分钟。</p>
+<p><strong>实测等待</strong>　首次启动 39 秒，短版服务约 37 秒，完整严格服务约 21 秒。另等采集就绪。切换服务约 41 秒。每步审计约 1–3 秒。第二实例自动查证，原控制台账号不跨库。</p>
+<h2>90 秒　｜　只演示隔离 ENTITY_ONLY　·　以下为讲解预算</h2>
+<table>
+<tr><td>0–20 秒　回车</td><td>P002 · 无成员，REPLACE</td><td>同一位学生能读这条记录，未获项目名称明文资格。</td></tr>
+<tr><td>20–45 秒　回车</td><td>授予成员，KEEP</td><td>客户确认成员身份，模型仍判未公开，明文来自业务授权。</td></tr>
+<tr><td>45–70 秒　回车</td><td>撤销成员，REPLACE</td><td>同一登录会话，权限收回立即可见。每次用独立请求 ID 核对。</td></tr>
+<tr><td>70–90 秒　回车</td><td>403、EMPTY、对账及停止</td><td>失去记录权限会被拒绝。正常未检出也可触发保护。</td></tr>
+</table>
+<h2>5 分钟　｜　严格保护 → 识别实验 → 客户授权</h2>
+<table>
+<tr><td>0–45 秒　回车</td><td>学号、电话、P002、ALERT</td><td>STRICT 下学号部分遮蔽，电话和受保护自由文本整隐。合成告警仍转发。</td></tr>
+<tr><td>45–105 秒　查 ID</td><td>安全审计 → 全部请求 → 粘贴 P002 的 ID → 查询 → 点行</td><td>按追踪看请求检测、转发、REMOTE 授权、识别、脱敏和响应。成员也受严格模式约束。</td></tr>
+<tr><td>105–155 秒　运行对比</td><td>AI 识别实验 → 尚未公开 → 运行对比 → 项目高亮</td><td>这是模拟业务条件。实体名称和公开状态由模型判断，不能替代客户授权。</td></tr>
+<tr><td>155–210 秒　回车</td><td>等待严格服务停止、实验就绪。切到备用页说明局限</td><td>下一段是独立虚构库，不能用上一实例的追踪证明新请求。</td></tr>
+<tr><td>210–300 秒</td><td>按上表四次回车</td><td>观察同一项目、同一会话在三种授权时点的实际响应。</td></tr>
+</table>
+<aside><b>仅限本机虚构数据 · ENTITY_ONLY 可能出现原文残留。</b> 14D 条件 B 的 43 次应保护提及有 5 次仍可见，含 2 次完整可见。演示个例不能代表总体水平。</aside>
+<footer>结束等“清理”提示。中断后运行 <code>.\ensure.ps1 Stop</code>，再用 <code>.\ensure.ps1 Status</code> 确认。端口占用不要结束其他进程。启动或页面失败，切到备用证据，明确是历史实测。操作以真实返回为准。</footer>
+</main></html>

@@ -70,10 +70,12 @@ def prepare(dest, build):
 
     for name, rel in JARS.items():
         add(build / rel, f"app/{name}.jar", build)
-    for script in ("education_demo", "multisite_demo", "admin_demo", "offline", "offline_pack", "offline_probe"):
+    for script in ("education_demo", "multisite_demo", "admin_demo", "offline", "offline_pack", "offline_probe", "stage"):
         rel = f"scripts/{script}.py"
         add(ROOT / rel, rel, ROOT)
     add(ROOT / "scripts/offline.ps1", "ensure.ps1", ROOT)
+    for page in ("card.html", "evidence.html"):
+        add(ROOT / "docs/15b" / page, page, ROOT)
     for name in ("sites.example.json", "rules.json", "proxy-education-remote.example.properties",
                  "auth-remote.example.json", "masking-education-remote.example.json", "ai-tuned.example.json"):
         add(ROOT / "config" / name, "config/" + name, ROOT)
@@ -88,7 +90,7 @@ def prepare(dest, build):
             rel = f"models/{kind}/{name}"
             add(ROOT / rel, rel, ROOT)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    meta = dict(version="15A.1", sourceBase=commit, files=items,
+    meta = dict(version="15B.1", sourceBase=commit, files=items,
                 versions=dict(proxy=VERSION, admin=VERSION, customer="1.0", model="11A.1",
                               javaOnnxRuntime="1.17.3", djlTokenizers="0.42.0"))
     (dest / "package.json").write_text(json.dumps(meta, indent=2), encoding="utf8")
