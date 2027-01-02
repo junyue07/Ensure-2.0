@@ -26,6 +26,7 @@ DOMAINS = {"education": "jw.example.test", "research": "research.example.test"}
 A, B = DOMAINS
 PROJECTS = "/api/research/projects"
 JAR = "ensure-proxy/target/ensure-proxy-2.0.0-SNAPSHOT.jar"
+SCHOOL_JAR = base.SCHOOL / "target/education-server.jar"
 LOGS = []
 PRIVATE = set()
 CREATED = []
@@ -43,7 +44,8 @@ def certificate(directory, label, identity, san=None):
     def tool(*args, ca=False):
         target, key = ("ca.p12", "CA_PASS") if ca else (store, "STORE_PASS")
         cmd = ["keytool", *args, "-keystore", target, "-storetype", "PKCS12", "-storepass:env", key]
-        result = subprocess.run(cmd, cwd=directory, env=env, capture_output=True)
+        remaining = None if base.START_DEADLINE is None else max(.1, base.START_DEADLINE-time.monotonic())
+        result = subprocess.run(cmd, cwd=directory, env=env, capture_output=True, timeout=remaining)
         check(result.returncode == 0, "keytool failed " + args[0] + " " + label)
 
     extensions = ["-ext", "bc:c", "-ext", "ku=keyCertSign,cRLSign"] if not san else ["-ext", "SAN=" + san]
@@ -59,7 +61,7 @@ def certificate(directory, label, identity, san=None):
     tool("-importcert", "-alias", label, "-file", label + ".pem", "-noprompt")
 
 
-def init():
+def init(*, prepare_only=False):
     free(A, B, "proxy", "http")
     for site, host in DOMAINS.items():
         directory = LOCAL / site
@@ -96,6 +98,8 @@ spring.datasource.url=jdbc:h2:file:./local/catalog;TRACE_LEVEL_FILE=0
 """)
         (directory / "initialized").touch()
     configure()
+    if prepare_only:
+        return
     try:
         for site in DOMAINS:
             launch(site)
@@ -214,7 +218,7 @@ def launch(service, mode="F", fault="", *, managed=False):
     else:
         cwd = LOCAL / service
         env["CUSTOMER_STORE_PASSWORD"] = load(cwd / "customer.pass")
-        options += [f"-Deducation.stopFile={signal}", "-jar", str(base.SCHOOL / "target/education-server.jar")]
+        options += [f"-Deducation.stopFile={signal}", "-jar", str(SCHOOL_JAR)]
         if mode in ("A","B","C","D"):
             options += ["--education.catalog=false", "--education.list-path="+PROJECTS]
         if mode == "A":
@@ -222,7 +226,8 @@ def launch(service, mode="F", fault="", *, managed=False):
     with log.open("xb") as out:
         process = subprocess.Popen(options, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out,
                                    stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
-    write(service+".json", dict(pid=process.pid, created=info(process.pid)[0], run=run, mode=mode))
+    write(service+".json", dict(pid=process.pid, created=info(process.pid)[0], run=run, mode=mode,
+                                directory=str(LOCAL), service=service))
     LOGS.append(log)
     CREATED.append(service)
     if fault in ("key", "missing", "san"):

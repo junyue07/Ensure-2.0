@@ -13,6 +13,7 @@ from education_demo import ROOT, HOST, check, state, busy, free, wait_for, info,
 from multisite_demo import A, B
 
 ADMIN = "admin"
+ADMIN_JAR = "ensure-admin/target/ensure-admin-2.0.0-SNAPSHOT.jar"
 base.PORT[ADMIN] = 18090
 RULES = "SECURITY_RULES"
 MASK = "MASKING_POLICIES"
@@ -89,14 +90,15 @@ def launch_admin():
     run = secrets.token_hex(16)
     log = LOCAL/(run+".log")
     args = ["java","-Dfile.encoding=UTF-8","-Dstdout.encoding=UTF-8",f"-Dadmin.stopFile={LOCAL/run}.stop",
-            "-jar","ensure-admin/target/ensure-admin-2.0.0-SNAPSHOT.jar",
+            "-jar",ADMIN_JAR,
             f"--ensure.root={LOCAL}", f"--ensure.sources={LOCAL/'sites.json'}",
             f"--ensure.status={LOCAL/'status'}", f"--ensure.bootstrap={LOCAL/'bootstrap.pass'}",
             f"--spring.datasource.url=jdbc:h2:file:{LOCAL.as_posix()}/database/console;DATABASE_TO_LOWER=TRUE;TRACE_LEVEL_FILE=0"]
     with log.open("xb") as out:
         process = subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT,
                                    creationflags=subprocess.CREATE_NO_WINDOW)
-    write("admin.json",dict(run=run,pid=process.pid,created=info(process.pid)[0]))
+    write("admin.json",dict(run=run,pid=process.pid,created=info(process.pid)[0],
+                            directory=str(LOCAL),service=ADMIN))
     ms.LOGS.append(log)
     ms.CREATED.append(ADMIN)
 

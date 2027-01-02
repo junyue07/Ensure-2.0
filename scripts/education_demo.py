@@ -85,8 +85,13 @@ def free(*services):
         check(not state(service) and not busy(service), f"{service} already running or port occupied")
 
 
+START_DEADLINE = None
+
+
 def wait_for(test, label, seconds=15):
     end = time.monotonic() + seconds
+    if START_DEADLINE is not None:
+        end = min(end, START_DEADLINE)
     while time.monotonic() < end:
         if test():
             return
